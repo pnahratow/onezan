@@ -581,10 +581,18 @@ top, so the notes fall straight onto the keys.
 The notes view's other way to show a song (`staff::draw`), the start of reading music in
 onezan (ROADMAP.md, "Notation and sight reading").
 
+- **A page, not a scroll** (the user's call, 2026-12-01: closest to reading real music). The
+  music is set in lines (systems) of whole bars, each starting with a brace, its clefs (the ones
+  in force there) and key signature, filled from the left (`staff::lines`) and stretched to the
+  width (at most 1.8 times; the last line not). Two lines show when they fit at a staff space of
+  7.5 points or more (else one, as large as fits). The page turns a line at a time
+  (`staff::shown_systems`): moving on to the second line, the first is replaced by the third, so
+  the line being read never moves and the next one is always there to read ahead. A blue cursor
+  marks the song's beat in the line being read: the same clock as the falling notes, so play
+  along and wait work the same. The song's `breaks` start a line early (the trainer's phrases);
+  its `keys` change the key at a line's start. A double bar ends the song.
 - **Staves**: the grand staff (right hand treble, left hand bass), or one staff when only one
-  hand plays. A brace, clefs and the key signature stay at the left; the notes move left past a
-  blue cursor a quarter of the way in, which is where the song's beat is now: the same clock as
-  the falling notes, so play along and wait work the same.
+  hand plays. Messages (start, count-in) go in a strip above the page, not over the music.
 - **Pitch only**: black noteheads without stems, placed across by their beat (spaced so the two
   closest notes are 3.2 staff spaces apart). No note lengths, beams or rests yet. Bars are four
   beats, drawn halfway between notes.
@@ -597,9 +605,9 @@ onezan (ROADMAP.md, "Notation and sight reading").
   changes to the treble clef from E4 up, back to the bass clef from A3 down (each two ledger
   lines off the staff), but only when its next three notes stay on the new clef's side; one
   note out of range keeps its ledger lines. A staff starts in the clef its first notes need.
-  The change is a small clef before the note, before the bar line when it starts a bar; the
-  music makes room for it, growing over the gap before so it scrolls smoothly; the clef at
-  the left is the one in force at the cursor. The right hand going low works the same way.
+  The change is a small clef before the note, before the bar line when it starts a bar, with
+  room made for it; a change at a line's start is the line's clef, with a small warning clef
+  at the end of the line before. The right hand going low works the same way.
   Very high notes keep their ledger lines (8va is not drawn).
 - **Seconds** in a chord: the upper note moves right. Ledger lines reach 0.4 space past the head.
 - **Fingers**: above the treble staff for the right hand, below the bass staff for the left.

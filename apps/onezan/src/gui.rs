@@ -1593,7 +1593,8 @@ impl App {
             .fill(ui.visuals().panel_fill)
             .show(ui, |ui| self.notes_controls(ui));
 
-        let area = ui.available_rect_before_wrap();
+        // What is in sight: a controls row wider than the window widens the space below it.
+        let area = ui.available_rect_before_wrap().intersect(ui.clip_rect());
         ui.allocate_rect(area, egui::Sense::hover());
         let painter = ui.painter_at(area);
         let spans = self
@@ -1629,13 +1630,17 @@ impl App {
                 hit: Color32::from_rgb(74, 222, 128),
                 missed: Color32::from_rgb(239, 68, 68),
             };
-            crate::staff::draw(&painter, area, &song, run, sig, beat, &colours);
+            // A strip at the top for what to do, clear of the music.
+            painter.rect_filled(area, 0.0, waterfall::BACKGROUND);
+            let page = egui::Rect::from_min_max(egui::pos2(area.left(), area.top() + STAFF_STRIP), area.max);
+            crate::staff::draw(&painter, page, &song, run, sig, beat, &colours);
         } else {
             waterfall::draw(&painter, area, &spans, &song, run, beat, bpm, time);
         }
-        // Over the falling notes in the middle; above the staff, clear of the notes.
-        let at = if self.notes.staff {
-            egui::pos2(area.center().x, area.height().mul_add(0.15, area.top()))
+        // Over the falling notes in the middle; in the strip above the staff, smaller.
+        let staff = self.notes.staff;
+        let at = if staff {
+            egui::pos2(area.center().x, STAFF_STRIP.mul_add(0.5, area.top()))
         } else {
             area.center()
         };
@@ -1644,7 +1649,7 @@ impl App {
                 at,
                 egui::Align2::CENTER_CENTER,
                 text,
-                egui::FontId::proportional(size),
+                egui::FontId::proportional(if staff { size.min(24.0) } else { size }),
                 Color32::from_gray(230),
             );
         };
@@ -1655,7 +1660,9 @@ impl App {
         };
         match run {
             None => big(
-                if self.notes.wait {
+                if self.notes.wait && staff {
+                    format!("{start}: start. The music waits for each note until you play it.")
+                } else if self.notes.wait {
                     format!("{start}: start. The notes wait at the keys until you play them.")
                 } else if self.notes.silent && self.notes.song.is_some() {
                     format!("{start}: start. The metronome keeps the time, unheard.")
@@ -1782,6 +1789,9 @@ impl App {
         }
     }
 }
+
+/// The strip above the staff for what to do (start, the count-in), in points.
+const STAFF_STRIP: f32 = 44.0;
 
 /// Reads a MIDI file as a song, named after the file.
 fn read_song(path: &std::path::Path) -> Result<Song, String> {

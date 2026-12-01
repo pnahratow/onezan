@@ -57,6 +57,12 @@ pub struct Song {
     /// Notes to a beat at the most (a scale exercise's; 1 for a file): the judging window
     /// narrows with it, so a note is never taken for its neighbour.
     pub per_beat: u8,
+    /// Beats where a new line of music starts on the staff, whatever room is left (bar
+    /// starts): the sight-reading trainer's phrases each take a line.
+    pub breaks: Vec<f64>,
+    /// Key changes on the staff: from this beat (a line's start) on, this many sharps
+    /// (positive) or flats (negative).
+    pub keys: Vec<(f64, i8)>,
 }
 
 /// A key as a MIDI file gives it: its signature's sharps (positive) or flats (negative), and
@@ -132,6 +138,8 @@ impl Song {
             bpm: None,
             key: None,
             per_beat,
+            breaks: Vec::new(),
+            keys: Vec::new(),
         }
     }
 
@@ -249,6 +257,8 @@ impl Song {
             key,
             per_beat: 1,
             bpm: tempo.and_then(bpm_of),
+            breaks: Vec::new(),
+            keys: Vec::new(),
         })
     }
 
