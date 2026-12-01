@@ -22,6 +22,8 @@ const FAMILY: &str = "bravura";
 /// `SMuFL` code points.
 const BRACE: char = '\u{E000}';
 const G_CLEF: char = '\u{E050}';
+const G_CLEF_CHANGE: char = '\u{E07A}';
+const F_CLEF_CHANGE: char = '\u{E07C}';
 const F_CLEF: char = '\u{E062}';
 const NOTEHEAD: char = '\u{E0A4}';
 const FLAT: char = '\u{E260}';
@@ -62,6 +64,11 @@ const BEATS_PER_BAR: f64 = 4.0;
 
 /// The fewest spaces between two notes one after the other, however close their beats.
 const NOTE_GAP: f32 = 3.2;
+
+/// The room a clef change takes before its note, in spaces, on top of [`NOTE_GAP`]; and where
+/// the small clef starts, left of the note's head (or accidental).
+const CLEF_CHANGE_ROOM: f32 = 2.6;
+const CLEF_CHANGE_AT: f32 = 2.3;
 
 /// Makes Bravura available to [`key_signature`] and [`draw`]. Call once, at the start: it sets
 /// egui's fonts (the defaults plus Bravura).
@@ -190,6 +197,14 @@ impl Clef {
             Self::Bass => F_CLEF,
         }
     }
+
+    /// The smaller clef written where a staff changes clef.
+    const fn change_glyph(self) -> char {
+        match self {
+            Self::Treble => G_CLEF_CHANGE,
+            Self::Bass => F_CLEF_CHANGE,
+        }
+    }
 }
 
 /// Where a note is written: its diatonic position (letter plus seven per octave, so C4 is 28
@@ -242,16 +257,72 @@ fn signature_alter(letter: u8, sig: i8) -> i8 {
     }
 }
 
-/// A notehead as it is written: on which staff, where, with which accidental if any, and
-/// whether it is moved right of its chord's stem side (the upper note of a second).
+/// A notehead as it is written: on which staff, in which clef, where, with which accidental
+/// if any, and whether it is moved right of its chord's stem side (the upper note of a second).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Head {
+    /// The staff, named by its usual clef: the treble staff is the right hand's, the bass
+    /// staff the left's.
+    pub staff: Clef,
+    /// The clef in force on the staff here: the left hand high up reads in the treble clef.
     pub clef: Clef,
-    /// Steps above the staff's bottom line.
+    /// The clef changes on this note: a small clef is written before it.
+    pub clef_change: bool,
+    /// Steps above the staff's bottom line, in [`Head::clef`].
     pub step: i32,
     /// The accidental written before it: -2 to 2, 0 a natural sign.
     pub accidental: Option<i8>,
     pub shifted: bool,
+}
+
+/// Where a staff changes clef, as printed music does when a hand stays far from its staff: to
+/// the treble clef from E4 up (two ledger lines above the bass staff), back to the bass clef
+/// from A3 down (two ledger lines below the treble staff). Only when the next notes on the
+/// staff stay on the new clef's side (from B3 up, from D4 down), so one note out of range
+/// keeps its ledger lines instead of a clef there and back.
+const TO_TREBLE: i32 = 30;
+const STAYS_TREBLE: i32 = 27;
+const TO_BASS: i32 = 26;
+const STAYS_BASS: i32 = 29;
+/// How many of the next notes on the staff must stay.
+const LOOKAHEAD: usize = 3;
+
+/// The clef each note of `song` is written in, and whether it changes there; the song's
+/// order. A staff starts in the clef its first notes need.
+fn clefs(song: &Song) -> Vec<(Clef, bool)> {
+    let places: Vec<(Clef, i32, f64)> = song
+        .notes
+        .iter()
+        .map(|n| (Clef::of(n.hand), Pitch::new(n.key, n.letter).diatonic, n.beat))
+        .collect();
+    let mut out = Vec::with_capacity(places.len());
+    // Per staff (treble, bass): the clef in force, and the beat of its last note.
+    let mut state: [(Option<Clef>, f64); 2] = [(None, f64::NEG_INFINITY); 2];
+    for (i, &(staff, d, beat)) in places.iter().enumerate() {
+        let slot = usize::from(staff == Clef::Bass);
+        let (now, last_beat) = state.get(slot).copied().unwrap_or((None, 0.0));
+        let next: Vec<i32> = places
+            .iter()
+            .skip(i.wrapping_add(1))
+            .filter(|&&(st, _, b)| st == staff && b > beat + 1e-6)
+            .take(LOOKAHEAD)
+            .map(|&(_, d, _)| d)
+            .collect();
+        let current = now.unwrap_or(staff);
+        // Not inside a chord: its notes share the clef.
+        let new_beat = beat > last_beat + 1e-6;
+        let wanted = match current {
+            Clef::Bass if new_beat && d >= TO_TREBLE && next.iter().all(|&n| n >= STAYS_TREBLE) => Clef::Treble,
+            Clef::Treble if new_beat && d <= TO_BASS && next.iter().all(|&n| n <= STAYS_BASS) => Clef::Bass,
+            c => c,
+        };
+        // The first note sets the staff's clef without a change sign.
+        out.push((wanted, now.is_some() && wanted != current));
+        if let Some(st) = state.get_mut(slot) {
+            *st = (Some(wanted), beat);
+        }
+    }
+    out
 }
 
 /// How each note of `song` is written in the key of `sig` sharps (positive) or flats
@@ -260,28 +331,30 @@ pub struct Head {
 /// same bar.
 pub fn heads(song: &Song, sig: i8) -> Vec<Head> {
     let mut heads: Vec<Head> = Vec::with_capacity(song.notes.len());
-    // In force in the current bar: (clef, diatonic position, alteration).
+    // In force in the current bar: (staff, diatonic position, alteration).
     let mut in_force: Vec<(Clef, i32, i8)> = Vec::new();
     let mut bar = f64::NEG_INFINITY;
-    for n in &song.notes {
+    for (n, (clef, clef_change)) in song.notes.iter().zip(clefs(song)) {
         let this_bar = (n.beat / BEATS_PER_BAR).floor();
         if this_bar > bar {
             bar = this_bar;
             in_force.clear();
         }
-        let clef = Clef::of(n.hand);
+        let staff = Clef::of(n.hand);
         let p = Pitch::new(n.key, n.letter);
         let reads = in_force
             .iter()
             .rev()
-            .find(|&&(c, d, _)| c == clef && d == p.diatonic)
+            .find(|&&(c, d, _)| c == staff && d == p.diatonic)
             .map_or_else(|| signature_alter(p.letter(), sig), |&(_, _, a)| a);
         let accidental = (reads != p.alter).then_some(p.alter);
         if accidental.is_some() {
-            in_force.push((clef, p.diatonic, p.alter));
+            in_force.push((staff, p.diatonic, p.alter));
         }
         heads.push(Head {
+            staff,
             clef,
+            clef_change,
             step: p.step(clef),
             accidental,
             shifted: false,
@@ -298,7 +371,7 @@ pub fn heads(song: &Song, sig: i8) -> Vec<Head> {
         ) else {
             continue;
         };
-        let second = (na.beat - nb.beat).abs() < 1e-6 && a.clef == b.clef && b.step.wrapping_sub(a.step) == 1;
+        let second = (na.beat - nb.beat).abs() < 1e-6 && a.staff == b.staff && b.step.wrapping_sub(a.step) == 1;
         if second
             && !a.shifted
             && let Some(h) = heads.get_mut(i)
@@ -362,6 +435,7 @@ const BETWEEN: f32 = 7.0;
 struct Layout {
     /// The staff space, in points.
     space: f32,
+    /// The staves from the top, named by their usual clef ([`Head::staff`]).
     staves: Vec<Clef>,
     top: f32,
     /// Where the fixed part (clefs, key signatures) ends and the notes begin.
@@ -371,20 +445,33 @@ struct Layout {
     /// Points a beat, and the song's beat at the cursor.
     per_beat: f64,
     beat: f64,
+    /// The beats where a clef changes: room is made before each, over the gap before it.
+    changes: Vec<f64>,
+    gap: f64,
 }
 
 impl Layout {
-    /// A staff's bottom line, by clef.
-    fn bottom(&self, clef: Clef) -> f32 {
-        let i = self.staves.iter().position(|&c| c == clef).unwrap_or(0);
+    /// A staff's bottom line.
+    fn bottom(&self, staff: Clef) -> f32 {
+        let i = self.staves.iter().position(|&c| c == staff).unwrap_or(0);
         let i = f32::from(u8::try_from(i).unwrap_or(0));
         self.space.mul_add(i.mul_add(4.0 + BETWEEN, MARGIN + 4.0), self.top)
     }
 
-    /// The height of `step`s above `clef`'s bottom line.
-    fn y(&self, clef: Clef, step: i32) -> f32 {
+    /// The height of `step`s above `staff`'s bottom line.
+    fn y(&self, staff: Clef, step: i32) -> f32 {
         let step = f32::from(i16::try_from(step).unwrap_or(0));
-        step.mul_add(-self.space / 2.0, self.bottom(clef))
+        step.mul_add(-self.space / 2.0, self.bottom(staff))
+    }
+
+    /// The room made for clef changes up to beat `b`, in points: each change's room grows over
+    /// the gap before it, so the music moves on smoothly as it passes the cursor.
+    fn room(&self, b: f64) -> f64 {
+        let room = f64::from(CLEF_CHANGE_ROOM * self.space);
+        self.changes
+            .iter()
+            .map(|&c| ((b - c) / self.gap + 1.0).clamp(0.0, 1.0) * room)
+            .sum()
     }
 
     /// The top line of the top staff, and the bottom line of the bottom staff.
@@ -396,7 +483,7 @@ impl Layout {
 
     /// Where the song's beat `b` is across.
     fn x(&self, b: f64) -> f32 {
-        let v = (b - self.beat).mul_add(self.per_beat, f64::from(self.cursor));
+        let v = (b - self.beat).mul_add(self.per_beat, f64::from(self.cursor)) + self.room(b) - self.room(self.beat);
         #[expect(clippy::cast_possible_truncation, reason = "screen coordinates")]
         #[expect(clippy::as_conversions, reason = "no as-free f64 to f32 conversion")]
         let v = v.clamp(-1e6, 1e6) as f32;
@@ -419,6 +506,15 @@ pub fn draw(painter: &Painter, area: Rect, song: &Song, run: Option<&Run>, sig: 
     // Height in spaces: the margins, four spaces a staff, the gaps between staves.
     let tall = 2.0f32.mul_add(MARGIN, 4.0f32.mul_add(count, BETWEEN * (count - 1.0)));
     let space = (area.height() / tall).clamp(5.0, 16.0);
+    let heads = heads(song, sig);
+    let mut changes: Vec<f64> = song
+        .notes
+        .iter()
+        .zip(&heads)
+        .filter(|(_, h)| h.clef_change)
+        .map(|(n, _)| n.beat)
+        .collect();
+    changes.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
     let mut layout = Layout {
         space,
         staves,
@@ -428,16 +524,26 @@ pub fn draw(painter: &Painter, area: Rect, song: &Song, run: Option<&Run>, sig: 
         right: area.right(),
         per_beat: f64::from(NOTE_GAP * space) / closest_beats(song),
         beat,
+        changes,
+        gap: closest_beats(song),
     };
-    layout.header = draw_fixed(painter, &layout, area, sig, colours);
+    // Each staff's clef at the cursor: the last note's there (the first's before the song).
+    let clef_now = |staff: Clef| {
+        let on = || song.notes.iter().zip(&heads).filter(move |(_, h)| h.staff == staff);
+        on().rfind(|(n, _)| n.beat <= beat + 1e-6)
+            .or_else(|| on().next())
+            .map_or(staff, |(_, h)| h.clef)
+    };
+    let clefs: Vec<(Clef, Clef)> = layout.staves.iter().map(|&st| (st, clef_now(st))).collect();
+    layout.header = draw_fixed(painter, &layout, area, &clefs, sig, colours);
     layout.cursor = (area.right() - layout.header).mul_add(0.25, layout.header);
     let notes = painter.with_clip_rect(Rect::from_min_max(pos2(layout.header, area.top()), area.max));
-    draw_moving(&notes, &layout, song, run, sig, colours);
+    draw_moving(&notes, &layout, song, &heads, run, colours);
 }
 
-/// The staves, a brace and the line joining them on the left, the clefs and key signatures;
-/// returns where they end, across.
-fn draw_fixed(painter: &Painter, l: &Layout, area: Rect, sig: i8, colours: &Colours) -> f32 {
+/// The staves, a brace and the line joining them on the left, the clefs (`clefs`: per staff,
+/// the clef in force) and key signatures; returns where they end, across.
+fn draw_fixed(painter: &Painter, l: &Layout, area: Rect, clefs: &[(Clef, Clef)], sig: i8, colours: &Colours) -> f32 {
     let s = l.space;
     let line = Stroke::new(1.0, colours.lines);
     // Room for the brace left of the staves.
@@ -460,17 +566,17 @@ fn draw_fixed(painter: &Painter, l: &Layout, area: Rect, sig: i8, colours: &Colo
         );
     }
     let mut end = left;
-    for &clef in &l.staves {
+    for &(staff, clef) in clefs {
         let x = 0.6f32.mul_add(s, left);
         glyph(
             painter,
             s,
             clef.glyph(),
             x,
-            l.y(clef, i32::from(clef.line())),
+            l.y(staff, i32::from(clef.line())),
             colours.ink,
         );
-        let y = |step: i8| l.y(clef, i32::from(step));
+        let y = |step: i8| l.y(staff, i32::from(step));
         let after = (CLEF_WIDTH + 1.0).mul_add(s, x);
         end = end.max(signature_glyphs(painter, s, clef, sig, after, &y, colours.ink));
     }
@@ -478,7 +584,7 @@ fn draw_fixed(painter: &Painter, l: &Layout, area: Rect, sig: i8, colours: &Colo
 }
 
 /// The cursor, the bar lines and the notes, at the song's beat.
-fn draw_moving(p: &Painter, l: &Layout, song: &Song, run: Option<&Run>, sig: i8, colours: &Colours) {
+fn draw_moving(p: &Painter, l: &Layout, song: &Song, heads: &[Head], run: Option<&Run>, colours: &Colours) {
     let s = l.space;
     let (first, last) = l.span();
     let line = Stroke::new(1.0, colours.lines);
@@ -487,21 +593,35 @@ fn draw_moving(p: &Painter, l: &Layout, song: &Song, run: Option<&Run>, sig: i8,
         2.0f32.mul_add(-s, first)..=2.0f32.mul_add(s, last),
         Stroke::new(2.0, colours.cursor),
     );
-    // Bar lines, halfway between a bar's last note and the next bar's first.
-    let before = closest_beats(song) / 2.0;
+    let half = HEAD_WIDTH * s / 2.0;
+    // Where a bar line goes before the notes at `bar`: halfway from the bar's last note, or,
+    // when a clef changes there, just before the notes (and their accidentals), so the small
+    // clef goes before the bar line, as printed music has it.
+    let bar_x = |bar: f64| {
+        if l.changes.iter().any(|&c| (c - bar).abs() < 1e-6) {
+            let accidental = song
+                .notes
+                .iter()
+                .zip(heads)
+                .any(|(n, h)| (n.beat - bar).abs() < 1e-6 && h.accidental.is_some());
+            let room: f32 = if accidental { 2.2 } else { 0.9 };
+            room.mul_add(-s, l.x(bar) - half)
+        } else {
+            l.x(bar - closest_beats(song) / 2.0)
+        }
+    };
+    let starts_bar = |beat: f64| beat > 0.0 && (beat / BEATS_PER_BAR).fract().abs() < 1e-6;
     let bars = (song.end() / BEATS_PER_BAR).ceil();
     for i in 1..=1000u32 {
-        let bar = f64::from(i) * BEATS_PER_BAR;
         if f64::from(i) >= bars {
             break;
         }
-        let x = l.x(bar - before);
+        let x = bar_x(f64::from(i) * BEATS_PER_BAR);
         if l.shown(x) {
             p.vline(x, first..=last, line);
         }
     }
-    let half = HEAD_WIDTH * s / 2.0;
-    for (i, (n, h)) in song.notes.iter().zip(heads(song, sig)).enumerate() {
+    for (i, (n, h)) in song.notes.iter().zip(heads).enumerate() {
         let x = l.x(n.beat) + if h.shifted { HEAD_WIDTH * s } else { 0.0 };
         if !l.shown(x) {
             continue;
@@ -515,12 +635,13 @@ fn draw_moving(p: &Painter, l: &Layout, song: &Song, run: Option<&Run>, sig: i8,
         for step in ledger_lines(h.step) {
             p.hline(
                 (x - reach)..=(x + reach),
-                l.y(h.clef, step),
+                l.y(h.staff, step),
                 Stroke::new(1.3, colours.ink),
             );
         }
-        let baseline = l.y(h.clef, h.step);
+        let baseline = l.y(h.staff, h.step);
         glyph(p, s, NOTEHEAD, x - half, baseline, colour);
+        let mut before = x - half;
         if let Some(a) = h.accidental {
             let (symbol, width) = match a {
                 2 => (DOUBLE_SHARP, 1.0f32),
@@ -529,17 +650,30 @@ fn draw_moving(p: &Painter, l: &Layout, song: &Song, run: Option<&Run>, sig: i8,
                 -1 => (FLAT, 0.9),
                 _ => (DOUBLE_FLAT, 1.65),
             };
-            glyph(p, s, symbol, (width + 0.25).mul_add(-s, x - half), baseline, colour);
+            before = (width + 0.25).mul_add(-s, x - half);
+            glyph(p, s, symbol, before, baseline, colour);
+        }
+        if h.clef_change {
+            let from = if starts_bar(n.beat) { bar_x(n.beat) } else { before };
+            let at = CLEF_CHANGE_AT.mul_add(-s, from);
+            glyph(
+                p,
+                s,
+                h.clef.change_glyph(),
+                at,
+                l.y(h.staff, i32::from(h.clef.line())),
+                colours.ink,
+            );
         }
         // The finger: above the treble staff, below the bass staff, clear of the note.
         if let Some(finger) = n.finger {
-            let (step, align) = match h.clef {
+            let (step, align) = match h.staff {
                 Clef::Treble => (h.step.saturating_add(3).max(11), Align2::CENTER_BOTTOM),
                 Clef::Bass => (h.step.saturating_sub(3).min(-3), Align2::CENTER_TOP),
             };
             let size = (1.6 * s).max(10.0);
             p.text(
-                pos2(x, l.y(h.clef, step)),
+                pos2(x, l.y(h.staff, step)),
                 align,
                 finger.to_string(),
                 FontId::proportional(size),
@@ -674,6 +808,64 @@ mod tests {
         let shifted: Vec<bool> = heads(&s, 0).iter().map(|h| h.shifted).collect();
         // C D E: D moves right; E is a second above D but D already moved, so E stays.
         assert_eq!(shifted, vec![false, true, false, false]);
+    }
+
+    #[test]
+    fn the_left_hand_reads_treble_clef_high_up() {
+        // D major, two octaves hands together: the left hand climbs D3 to D5 and back.
+        let d = Scale {
+            root: 2,
+            kind: Kind::Major,
+        };
+        let s = Song::scale(
+            d,
+            Exercise {
+                octaves: 2,
+                ..Exercise::default()
+            },
+        );
+        let left: Vec<(u8, Head)> = s
+            .notes
+            .iter()
+            .zip(heads(&s, d.key_signature()))
+            .filter(|(n, _)| n.hand == Hand::Left)
+            .map(|(n, h)| (n.key, h))
+            .collect();
+        let changes: Vec<(u8, Clef)> = left
+            .iter()
+            .filter(|(_, h)| h.clef_change)
+            .map(|&(k, h)| (k, h.clef))
+            .collect();
+        // Up at E4 (64) into the treble clef, down at A3 (57) back into the bass clef.
+        assert_eq!(changes, vec![(64, Clef::Treble), (57, Clef::Bass)]);
+        // In the treble clef the top D5 sits on the staff, not on ledger lines.
+        let top = left.iter().find(|(k, _)| *k == 74).unwrap().1;
+        assert_eq!((top.staff, top.clef, top.step), (Clef::Bass, Clef::Treble, 6));
+        // The right hand stays in the treble clef.
+        assert!(
+            s.notes
+                .iter()
+                .zip(heads(&s, 2))
+                .filter(|(n, _)| n.hand == Hand::Right)
+                .all(|(_, h)| h.clef == Clef::Treble)
+        );
+    }
+
+    #[test]
+    fn one_note_out_of_range_keeps_its_ledger_lines() {
+        use Hand::Left;
+        // C3 E3 G3, one E4, then back down: no clef there and back.
+        let s = song(&[
+            (0.0, 48, 0, Left),
+            (1.0, 52, 2, Left),
+            (2.0, 55, 4, Left),
+            (3.0, 64, 2, Left),
+            (4.0, 55, 4, Left),
+        ]);
+        assert!(heads(&s, 0).iter().all(|h| h.clef == Clef::Bass && !h.clef_change));
+        // A left hand that starts high starts in the treble clef, without a change sign.
+        let s = song(&[(0.0, 64, 2, Left), (1.0, 65, 3, Left), (2.0, 67, 4, Left)]);
+        assert!(heads(&s, 0).iter().all(|h| h.clef == Clef::Treble && !h.clef_change));
     }
 
     #[test]

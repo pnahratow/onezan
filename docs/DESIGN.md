@@ -593,6 +593,14 @@ onezan (ROADMAP.md, "Notation and sight reading").
   or the file's first (none: C major). An accidental is written where a note differs from what
   its place on its staff reads as by then (the signature, or an accidental earlier in the bar,
   same staff and octave); a natural sign cancels (`staff::heads`).
+- **Clef changes**, as printed music does when a hand stays far from its staff: the left hand
+  changes to the treble clef from E4 up, back to the bass clef from A3 down (each two ledger
+  lines off the staff), but only when its next three notes stay on the new clef's side; one
+  note out of range keeps its ledger lines. A staff starts in the clef its first notes need.
+  The change is a small clef before the note, before the bar line when it starts a bar; the
+  music makes room for it, growing over the gap before so it scrolls smoothly; the clef at
+  the left is the one in force at the cursor. The right hand going low works the same way.
+  Very high notes keep their ledger lines (8va is not drawn).
 - **Seconds** in a chord: the upper note moves right. Ledger lines reach 0.4 space past the head.
 - **Fingers**: above the treble staff for the right hand, below the bass staff for the left.
 - **Colours**: the falling notes' dark background; a note turns green when played on time, red

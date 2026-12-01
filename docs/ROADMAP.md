@@ -49,9 +49,11 @@ Steps, in order:
      hand C position (C4–G4) steps, then skips; left hand C position (C3–G3); G and F
      positions; 4ths and 5ths; the melody passed between the hands; leaving the position and
      ledger lines; accidentals and key signatures (C, G, F, D, ...); hands together.
-   - **Two modes**: waiting, for material that is new; then with a click, once it is secure, at
-     a tempo stepped up like the scales' ladder: this trains keeping going and reading ahead,
-     which waiting cannot.
+   - **Two modes**: waiting for each note, or with a click at a tempo stepped up like the
+     scales' ladder (this trains keeping going and reading ahead, which waiting cannot). For
+     now a manual switch, like "Wait for me" (the user's call, 2026-12-01). Open for later: the
+     research suggests waiting for new material and the click once it is secure; whether
+     onezan should switch, suggest, or leave it is a teaching question to settle then.
    - **Volume**: notes and phrases read, per day and in total, shown to the player.
    - Left to a teacher, and said so: posture, fingering, eyes off the hands, tone, ear.
 5. **Later, still for 0.3.0 if it fits**: rhythm (note lengths, rests, rhythm cells as items),
