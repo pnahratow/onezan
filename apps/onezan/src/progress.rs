@@ -33,6 +33,7 @@ enum Msg {
     },
     Scale(Option<String>),
     Run(i64, RunRecord),
+    Reading(Vec<crate::reading::Attempt>),
     /// Write what is left and end.
     Stop,
 }
@@ -83,6 +84,13 @@ impl Recorder {
         }
     }
 
+    /// Records the sight-reading trainer's attempts at a phrase.
+    pub fn record_reading(&self, attempts: Vec<crate::reading::Attempt>) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(Msg::Reading(attempts));
+        }
+    }
+
     /// The scale selected from now on (its name), or none.
     pub fn set_scale(&self, scale: Option<String>) {
         if let Some(tx) = &self.tx {
@@ -104,7 +112,21 @@ impl Drop for Recorder {
     }
 }
 
-fn now_ms() -> i64 {
+/// When today started (local midnight), in ms since 1970; now when that cannot be known.
+pub fn today_start_ms() -> i64 {
+    Connection::open_in_memory()
+        .and_then(|c| {
+            c.query_row(
+                "SELECT CAST(strftime('%s', 'now', 'localtime', 'start of day', 'utc') AS INTEGER) * 1000",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .unwrap_or_else(|_| now_ms())
+}
+
+/// Now, in ms since 1970.
+pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -159,7 +181,16 @@ fn open_checked(path: &Path) -> rusqlite::Result<Connection> {
             clean INTEGER NOT NULL      -- 1: every note on time and the timing even
         );
         CREATE INDEX IF NOT EXISTS runs_by_exercise ON runs (exercise, scale);
-        PRAGMA user_version = 2;",
+        CREATE TABLE IF NOT EXISTS readings (
+            t_ms INTEGER NOT NULL,      -- when, in ms since 1970 (UTC)
+            item TEXT NOT NULL,         -- the note read, e.g. 'treble F#4 key' (reading::Item::id)
+            phrase INTEGER NOT NULL,    -- the phrase it was in, numbered from 1
+            paced INTEGER NOT NULL,     -- 1: with the metronome; 0: waiting for each note
+            correct INTEGER NOT NULL,   -- 1: the first key right (waiting), on time (paced)
+            ms REAL,                    -- waiting: time to the first key; paced: off the beat
+            wrong_key INTEGER           -- the first key played, when it was wrong
+        );
+        PRAGMA user_version = 3;",
     )?;
     // A runs table from before notes per click were kept (never released) gets the column.
     let has_per_beat: bool = conn.query_row(
@@ -189,6 +220,12 @@ fn write_loop(conn: &Connection, rx: &mpsc::Receiver<Msg>) {
             Ok(Msg::Run(t_ms, run)) => {
                 if let Err(e) = write_run(conn, t_ms, &run) {
                     log::warn!("practice history: cannot write a run: {e}");
+                }
+                (false, false)
+            }
+            Ok(Msg::Reading(attempts)) => {
+                if let Err(e) = write_readings(conn, &attempts) {
+                    log::warn!("practice history: cannot write sight reading: {e}");
                 }
                 (false, false)
             }
@@ -252,6 +289,57 @@ fn write_run(conn: &Connection, t_ms: i64, r: &RunRecord) -> rusqlite::Result<()
         ],
     )?;
     Ok(())
+}
+
+fn write_readings(conn: &Connection, attempts: &[crate::reading::Attempt]) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO readings (t_ms, item, phrase, paced, correct, ms, wrong_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?;
+        for a in attempts {
+            stmt.execute(params![a.t_ms, a.item, a.phrase, a.paced, a.correct, a.ms, a.wrong_key])?;
+        }
+    }
+    tx.commit()
+}
+
+/// The sight-reading trainer's attempts in the history at `path`, in the order played. Empty
+/// when there are none.
+pub fn readings(path: &Path) -> Vec<crate::reading::Attempt> {
+    let read = || -> rusqlite::Result<Vec<crate::reading::Attempt>> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let has: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'readings')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has {
+            return Ok(Vec::new());
+        }
+        let mut stmt = conn
+            .prepare("SELECT t_ms, item, phrase, paced, correct, ms, wrong_key FROM readings ORDER BY phrase, rowid")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(crate::reading::Attempt {
+                t_ms: r.get(0)?,
+                item: r.get(1)?,
+                phrase: r.get(2)?,
+                paced: r.get(3)?,
+                correct: r.get(4)?,
+                ms: r.get(5)?,
+                wrong_key: r.get(6)?,
+            })
+        })?;
+        rows.collect()
+    };
+    if !path.exists() {
+        return Vec::new();
+    }
+    read().unwrap_or_else(|e| {
+        log::warn!("practice history: cannot read sight reading in {}: {e}", path.display());
+        Vec::new()
+    })
 }
 
 /// The fastest each scale was played clean in `exercise` (its id), by scale name: (clicks a
@@ -385,6 +473,34 @@ mod tests {
         let conn = Connection::open(&path).unwrap();
         let n: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 5);
+    }
+
+    #[test]
+    fn sight_reading_is_kept_and_read_back_in_order() {
+        let path = temp("reading");
+        assert_eq!(readings(&path), Vec::new());
+        let rec = Recorder::start(&path).unwrap();
+        let a = |phrase, item: &str, correct| crate::reading::Attempt {
+            t_ms: 1_000,
+            item: item.to_owned(),
+            phrase,
+            paced: false,
+            correct,
+            ms: Some(700.0),
+            wrong_key: (!correct).then_some(64),
+        };
+        rec.record_reading(vec![a(1, "treble C4", true), a(1, "treble D4", false)]);
+        rec.record_reading(vec![a(2, "treble E4", true)]);
+        drop(rec);
+        let back = readings(&path);
+        assert_eq!(
+            back,
+            vec![
+                a(1, "treble C4", true),
+                a(1, "treble D4", false),
+                a(2, "treble E4", true)
+            ]
+        );
     }
 
     #[test]

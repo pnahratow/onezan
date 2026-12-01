@@ -160,7 +160,7 @@ fn signature_glyphs(
 }
 
 /// A staff's clef: the treble staff for the right hand, the bass staff for the left.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Clef {
     Treble,
     Bass,
@@ -433,6 +433,8 @@ pub struct Colours {
     pub lines: Color32,
     pub cursor: Color32,
     pub hit: Color32,
+    /// Played, but after a wrong key first (waiting).
+    pub retry: Color32,
     pub missed: Color32,
 }
 
@@ -844,6 +846,7 @@ fn draw_system(
     for (i, n, h) in page.notes_in(sys.from, sys.to) {
         let colour = match run.map_or(Status::Coming, |r| r.status(i)) {
             Status::Coming => colours.ink,
+            Status::Hit if run.is_some_and(|r| r.first_try_wrong(i)) => colours.retry,
             Status::Hit => colours.hit,
             Status::Missed => colours.missed,
         };

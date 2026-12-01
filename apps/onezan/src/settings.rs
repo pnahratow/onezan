@@ -57,6 +57,9 @@ pub struct Settings {
     /// The notes view shows the song on the staff instead of falling notes.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub staff: bool,
+    /// The sight-reading trainer is on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
     /// "light"; missing: dark.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
@@ -266,6 +269,7 @@ mod tests {
             play_notes: true,
             notes_silent: true,
             staff: true,
+            reading: true,
             theme: Some("light".into()),
             piano_volume: Some(0.7),
             song: Some(PathBuf::from("/songs/Für Elise.mid")),
@@ -297,6 +301,7 @@ mod tests {
             play_notes: false,
             notes_silent: false,
             staff: false,
+            reading: false,
             theme: None,
             piano_volume: None,
             song: None,

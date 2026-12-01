@@ -24,6 +24,7 @@ mod last_error;
 mod piano;
 mod plugins;
 mod progress;
+mod reading;
 mod report;
 mod session;
 mod settings;

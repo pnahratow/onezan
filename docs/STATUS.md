@@ -1,6 +1,36 @@
 # onezan: status
 
-Last updated: 2026-12-01. Read this first when resuming.
+Last updated: 2026-12-02. Read this first when resuming.
+
+## Handoff (2026-12-02, mid-work)
+
+Work stopped in the middle of step 4 (the sight-reading trainer). State:
+
+- **Done and committed**: the staff renderer as a page (lines of bars, half-page turns,
+  clef changes, warning clefs); scale exercises on the staff; the research
+  (docs/research/sight-reading.md) and the roadmap built on it.
+- **Written, builds, clippy clean, all tests pass, NOT yet seen running** (last commit):
+  - `reading.rs`: lessons (15, method-book order), items, per-item stats (last 20 attempts,
+    secure at 90% right and median ≤ 1.5 s), spaced-repetition boxes, phrase generator (ends
+    on the key note, steps/skips, motif, no repeats), `Trainer` replayed from the history,
+    `Session` (keeps a phrase ahead, judges phrases, drops two finished at a time).
+  - `waterfall.rs` `Run`: `attempts` (first key and time while a note is next), `look`,
+    `start_now`, `extend`, `rebase`, `first_try_wrong`, `next_note`.
+  - `progress.rs`: `readings` table, `record_reading`, `readings()`, `today_start_ms()`.
+  - `gui.rs`: "Sight reading" button in the notes controls (remembered: `reading` in
+    settings.json); staff forced; waiting starts by itself; strip above (last phrase, new
+    note) and below (lesson, note strength bars, notes today / all told); keyboard shows no
+    scale while reading. `staff.rs`: amber for a note hit after a wrong first key.
+- **Next**:
+  1. Launch with the trainer on and look: `build/windows-vm`-style screenshot helper is in
+     the session scratchpad only; write settings with `"notes_view":true,"reading":true` to
+     a throwaway XDG_CONFIG_HOME (see QA.md's plugin-crash setup for the pattern). Check the
+     page, both strips, playing by mouse clicks, the phrase hand-over and page turns.
+  2. Fix what that shows; then the paced mode (with the click) through a few phrases.
+  3. DESIGN.md section "Sight reading", QA.md checks, ROADMAP step 4 marked started.
+  4. Later (decided): wait vs. click stays a manual switch for now; automating it is an open
+     teaching question.
+
 
 ## Where we are
 

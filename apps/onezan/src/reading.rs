@@ -1,0 +1,1305 @@
+//! The sight-reading trainer: it decides what to read next, so the player never has to plan
+//! the order of learning and can trust that practising makes progress (the one idea taken from
+//! keybr.com; ROADMAP.md, "Notation and sight reading"; docs/research/sight-reading.md).
+//!
+//! - **Items** are what is tracked: a note on its staff, written the way the key writes it
+//!   ([`Item`]: "treble F#4 key" is F#4 read from the key signature, a different thing to read
+//!   than an F#4 with its own sharp).
+//! - **Phrases** are what is read: short lines generated to read like music (one key and hand
+//!   position, mostly steps, some skips, a motif now and then, ending on the key note), never a
+//!   lone note, never the same line twice ([`Trainer::next_phrase`]).
+//! - **Lessons** bring new material in the order method books and exam boards use
+//!   ([`LESSONS`]): right hand in C position, steps then skips; the left hand; G and F
+//!   positions; 4ths and 5ths; the whole staff; ledger lines; keys. A lesson's notes come in
+//!   one at a time ([`unlocks`]), each once every note so far is secure.
+//! - **Choosing**: a phrase is mostly the current lesson, sometimes an earlier one with the most
+//!   to review; within it, weak and due notes come up more often, secure ones fill in.
+//!
+//! Everything is worked out from the attempts ([`Attempt`]), replayed in order when the trainer
+//! starts ([`Trainer::new`]), so a better rule later also applies to the past.
+
+use crate::fingering::Hand;
+use crate::staff::Clef;
+use crate::waterfall::{Note, Song};
+use std::collections::{HashMap, VecDeque};
+
+/// An item is secure when, over its last attempts (at least [`SECURE_MIN`], up to
+/// [`RECENT`]), the first key was right at least this often...
+const SECURE_RIGHT: f64 = 0.9;
+/// ... and the median time to it (waiting) was at most this many seconds (Note Rush's four
+/// stars; research section 10.3).
+const SECURE_SECS: f64 = 1.5;
+const SECURE_MIN: usize = 6;
+const RECENT: usize = 20;
+
+/// Notes in a phrase: two bars of four.
+pub const PHRASE: usize = 8;
+
+/// How often a phrase comes from the current lesson rather than one to review.
+const CURRENT_SHARE: f64 = 0.7;
+
+/// Spaced repetition: after a good answer an item is due again after the interval of its new
+/// box (minutes); a wrong or slow one drops it two boxes.
+const BOX_MINUTES: [i64; 7] = [0, 2, 10, 60, 24 * 60, 3 * 24 * 60, 7 * 24 * 60];
+
+/// A lesson: one hand, one key, a set of notes and how far the melody may move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lesson {
+    pub name: &'static str,
+    pub hand: Hand,
+    /// The key signature: sharps positive, flats negative.
+    pub sig: i8,
+    /// The key note, as a diatonic position (C4 = 28): phrases end on it.
+    pub tonic: i32,
+    /// The notes in the order they come in, as (diatonic position, alteration).
+    pub notes: &'static [(i32, i8)],
+    /// How many come in together at the start (the rest one at a time).
+    pub start: usize,
+    /// The largest move in steps (1 a step, 2 a 3rd, 4 a 5th), in the order they come in after
+    /// all the notes: `[1, 2]` is steps first, then skips.
+    pub moves: &'static [u8],
+    /// A five-finger position: the note under the thumb (the first note gets its finger).
+    pub thumb: Option<i32>,
+}
+
+/// Diatonic positions, C4 = 28.
+const C2: i32 = 14;
+const C3: i32 = 21;
+const C4: i32 = 28;
+const C5: i32 = 35;
+const C6: i32 = 42;
+
+/// The order of learning (research section 10.3, from the method books and the boards).
+pub const LESSONS: [Lesson; 15] = [
+    Lesson {
+        name: "Right hand, C position",
+        hand: Hand::Right,
+        sig: 0,
+        tonic: C4,
+        notes: &[(C4, 0), (C4 + 1, 0), (C4 + 2, 0), (C4 + 3, 0), (C4 + 4, 0)],
+        start: 3,
+        moves: &[1, 2],
+        thumb: Some(C4),
+    },
+    Lesson {
+        name: "Left hand, C position",
+        hand: Hand::Left,
+        sig: 0,
+        tonic: C3,
+        notes: &[(C3, 0), (C3 + 1, 0), (C3 + 2, 0), (C3 + 3, 0), (C3 + 4, 0)],
+        start: 3,
+        moves: &[1, 2],
+        thumb: Some(C3 + 4),
+    },
+    Lesson {
+        name: "Right hand, G position",
+        hand: Hand::Right,
+        sig: 1,
+        tonic: C4 + 4,
+        notes: &[(C4 + 4, 0), (C4 + 5, 0), (C4 + 6, 0), (C5, 0), (C5 + 1, 0)],
+        start: 3,
+        moves: &[2],
+        thumb: Some(C4 + 4),
+    },
+    Lesson {
+        name: "Left hand, G position",
+        hand: Hand::Left,
+        sig: 1,
+        tonic: C2 + 4,
+        notes: &[(C3, 0), (C3 + 1, 0), (C2 + 6, 0), (C2 + 5, 0), (C2 + 4, 0)],
+        start: 3,
+        moves: &[2],
+        thumb: Some(C3 + 1),
+    },
+    Lesson {
+        name: "Right hand, F position",
+        hand: Hand::Right,
+        sig: -1,
+        tonic: C4 + 3,
+        notes: &[(C4 + 3, 0), (C4 + 4, 0), (C4 + 5, 0), (C4 + 6, -1), (C5, 0)],
+        start: 3,
+        moves: &[2],
+        thumb: Some(C4 + 3),
+    },
+    Lesson {
+        name: "Left hand, F position",
+        hand: Hand::Left,
+        sig: -1,
+        tonic: C3 + 3,
+        notes: &[(C3 + 3, 0), (C3 + 4, 0), (C3 + 5, 0), (C3 + 6, -1), (C4, 0)],
+        start: 3,
+        moves: &[2],
+        thumb: Some(C4),
+    },
+    Lesson {
+        name: "Right hand, C position, 4ths and 5ths",
+        hand: Hand::Right,
+        sig: 0,
+        tonic: C4,
+        notes: &[(C4, 0), (C4 + 1, 0), (C4 + 2, 0), (C4 + 3, 0), (C4 + 4, 0)],
+        start: 5,
+        moves: &[3, 4],
+        thumb: Some(C4),
+    },
+    Lesson {
+        name: "Left hand, C position, 4ths and 5ths",
+        hand: Hand::Left,
+        sig: 0,
+        tonic: C3,
+        notes: &[(C3, 0), (C3 + 1, 0), (C3 + 2, 0), (C3 + 3, 0), (C3 + 4, 0)],
+        start: 5,
+        moves: &[3, 4],
+        thumb: Some(C3 + 4),
+    },
+    Lesson {
+        name: "Right hand, the treble staff",
+        hand: Hand::Right,
+        sig: 0,
+        tonic: C5,
+        notes: &[
+            (C4 + 4, 0),
+            (C4 + 5, 0),
+            (C4 + 6, 0),
+            (C5, 0),
+            (C5 + 1, 0),
+            (C5 + 2, 0),
+            (C5 + 3, 0),
+            (C5 + 4, 0),
+        ],
+        start: 6,
+        moves: &[2, 4],
+        thumb: None,
+    },
+    Lesson {
+        name: "Left hand, the bass staff",
+        hand: Hand::Left,
+        sig: 0,
+        tonic: C3,
+        notes: &[
+            (C3 + 3, 0),
+            (C3 + 4, 0),
+            (C3 + 5, 0),
+            (C3 + 6, 0),
+            (C3, 0),
+            (C2 + 6, 0),
+            (C2 + 5, 0),
+            (C2 + 4, 0),
+        ],
+        start: 6,
+        moves: &[2, 4],
+        thumb: None,
+    },
+    Lesson {
+        name: "Right hand, ledger lines",
+        hand: Hand::Right,
+        sig: 0,
+        tonic: C5,
+        notes: &[
+            (C5, 0),
+            (C5 + 2, 0),
+            (C5 + 4, 0),
+            (C5 + 5, 0),
+            (C5 + 6, 0),
+            (C6, 0),
+            (C4 + 6, 0),
+            (C4 + 5, 0),
+        ],
+        start: 4,
+        moves: &[2, 4],
+        thumb: None,
+    },
+    Lesson {
+        name: "Left hand, ledger lines",
+        hand: Hand::Left,
+        sig: 0,
+        tonic: C3,
+        notes: &[
+            (C3, 0),
+            (C3 + 2, 0),
+            (C3 + 4, 0),
+            (C2 + 3, 0),
+            (C2 + 2, 0),
+            (C4 + 1, 0),
+            (C4 + 2, 0),
+        ],
+        start: 3,
+        moves: &[2, 4],
+        thumb: None,
+    },
+    Lesson {
+        name: "Right hand, D major",
+        hand: Hand::Right,
+        sig: 2,
+        tonic: C4 + 1,
+        notes: &[(C4 + 1, 0), (C4 + 2, 0), (C4 + 4, 0), (C4 + 5, 0), (C4 + 3, 1)],
+        start: 4,
+        moves: &[2],
+        thumb: Some(C4 + 1),
+    },
+    Lesson {
+        name: "Left hand, D major",
+        hand: Hand::Left,
+        sig: 2,
+        tonic: C3 + 1,
+        notes: &[(C3 + 1, 0), (C3 + 2, 0), (C3 + 4, 0), (C3 + 5, 0), (C3 + 3, 1)],
+        start: 4,
+        moves: &[2],
+        thumb: Some(C3 + 5),
+    },
+    Lesson {
+        name: "Right hand, A minor with G sharp",
+        hand: Hand::Right,
+        sig: 0,
+        tonic: C4 + 5,
+        notes: &[(C4 + 5, 0), (C4 + 6, 0), (C5, 0), (C5 + 1, 0), (C5 + 2, 0), (C4 + 4, 1)],
+        start: 5,
+        moves: &[2],
+        thumb: None,
+    },
+];
+
+/// A step on the way: the lesson, how many of its notes are in, and the largest move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unlock {
+    pub lesson: usize,
+    pub notes: usize,
+    pub moves: u8,
+}
+
+/// Every step through [`LESSONS`] in order: a lesson's first notes together, then one note at
+/// a time, then each larger move.
+pub fn unlocks() -> Vec<Unlock> {
+    let mut out = Vec::new();
+    for (lesson, l) in LESSONS.iter().enumerate() {
+        let first_move = l.moves.first().copied().unwrap_or(1);
+        for notes in l.start.min(l.notes.len())..=l.notes.len() {
+            out.push(Unlock {
+                lesson,
+                notes,
+                moves: first_move,
+            });
+        }
+        for &moves in l.moves.iter().skip(1) {
+            out.push(Unlock {
+                lesson,
+                notes: l.notes.len(),
+                moves,
+            });
+        }
+    }
+    out
+}
+
+/// What is tracked: a note on a staff, and how it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Item {
+    pub clef: Clef,
+    pub diatonic: i32,
+    pub alter: i8,
+    /// The alteration comes from the key signature (not from a sign before the note).
+    pub from_key: bool,
+}
+
+/// The natural pitch class of each letter, C to B.
+const NATURAL_PC: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
+const LETTERS: [&str; 7] = ["C", "D", "E", "F", "G", "A", "B"];
+
+impl Item {
+    /// Its id in the history: "treble C4", "treble F#4 key", "treble G#4 sign".
+    pub fn id(self) -> String {
+        let clef = match self.clef {
+            Clef::Treble => "treble",
+            Clef::Bass => "bass",
+        };
+        let how = match (self.alter, self.from_key) {
+            (0, _) => "",
+            (_, true) => " key",
+            (_, false) => " sign",
+        };
+        format!("{clef} {}{how}", self.name())
+    }
+
+    /// Its name: "F#4", "Bb3".
+    pub fn name(self) -> String {
+        let letter = LETTERS.get(self.letter()).copied().unwrap_or("?");
+        let sign = match self.alter {
+            1 => "#",
+            -1 => "b",
+            2 => "##",
+            -2 => "bb",
+            _ => "",
+        };
+        format!("{letter}{sign}{}", self.diatonic.div_euclid(7))
+    }
+
+    fn letter(self) -> usize {
+        usize::try_from(self.diatonic.rem_euclid(7)).unwrap_or(0)
+    }
+
+    /// The MIDI key.
+    pub fn key(self) -> u8 {
+        let natural = NATURAL_PC.get(self.letter()).copied().unwrap_or(0);
+        let octave = self.diatonic.div_euclid(7).wrapping_add(1);
+        let key = octave
+            .wrapping_mul(12)
+            .wrapping_add(natural)
+            .wrapping_add(i32::from(self.alter));
+        u8::try_from(key.clamp(0, 127)).unwrap_or(60)
+    }
+}
+
+/// One attempt at a note, as kept in the history.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attempt {
+    /// When, in ms since 1970.
+    pub t_ms: i64,
+    /// The item's id ([`Item::id`]).
+    pub item: String,
+    /// The phrase it was in (its number, from 1, in the trainer's count).
+    pub phrase: i64,
+    /// Played along with the metronome (not waiting).
+    pub paced: bool,
+    /// The first key was right (waiting), or it was played on time (paced).
+    pub correct: bool,
+    /// Waiting: the time to the first key, in ms. Paced: how far from the beat, in ms.
+    pub ms: Option<f64>,
+    /// The first key played, when it was a wrong one.
+    pub wrong_key: Option<u8>,
+}
+
+/// How an item has gone.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Stats {
+    /// The last attempts: right or not, and the time to the first key (waiting).
+    recent: VecDeque<(bool, Option<f64>)>,
+    attempts: u32,
+    /// The spaced-repetition box (see [`BOX_MINUTES`]) and when it is due again.
+    level: usize,
+    due_ms: i64,
+}
+
+impl Stats {
+    fn add(&mut self, a: &Attempt) {
+        let secs = (!a.paced).then_some(()).and(a.ms).map(|ms| ms / 1000.0);
+        self.recent.push_back((a.correct, secs));
+        while self.recent.len() > RECENT {
+            self.recent.pop_front();
+        }
+        self.attempts = self.attempts.saturating_add(1);
+        let good = a.correct && secs.is_none_or(|s| s <= SECURE_SECS);
+        self.level = if good {
+            self.level.saturating_add(1).min(BOX_MINUTES.len().saturating_sub(1))
+        } else {
+            self.level.saturating_sub(2)
+        };
+        let minutes = BOX_MINUTES.get(self.level).copied().unwrap_or(0);
+        self.due_ms = a.t_ms.saturating_add(minutes.saturating_mul(60_000));
+    }
+
+    /// How often the first key was right lately, 0 to 1.
+    fn right(&self) -> f64 {
+        let n = self.recent.len();
+        if n == 0 {
+            return 0.0;
+        }
+        let right = self.recent.iter().filter(|(c, _)| *c).count();
+        ratio(right, n)
+    }
+
+    /// The median time to the first key lately, in seconds (waiting attempts).
+    fn median_secs(&self) -> Option<f64> {
+        let mut times: Vec<f64> = self.recent.iter().filter_map(|&(_, t)| t).collect();
+        if times.is_empty() {
+            return None;
+        }
+        times.sort_by(f64::total_cmp);
+        times.get(times.len() / 2).copied()
+    }
+
+    fn secure(&self) -> bool {
+        self.recent.len() >= SECURE_MIN
+            && self.right() >= SECURE_RIGHT
+            && self.median_secs().is_none_or(|s| s <= SECURE_SECS)
+    }
+
+    /// How much it needs practice, 0 (secure and not due) to about 2.
+    fn need(&self, now_ms: i64) -> f64 {
+        if self.recent.is_empty() {
+            return 1.5;
+        }
+        let speed = self.median_secs().map_or(1.0, |s| (SECURE_SECS / s).min(1.0));
+        let weak = self.right().mul_add(-speed, 1.0);
+        let due = if now_ms >= self.due_ms { 0.5 } else { 0.0 };
+        weak + due
+    }
+
+    /// How strong it is, 0 to 1, for the progress strip.
+    fn strength(&self) -> f64 {
+        let speed = self.median_secs().map_or(0.5, |s| (SECURE_SECS / s).min(1.0));
+        let filled = ratio(self.recent.len().min(SECURE_MIN), SECURE_MIN);
+        self.right() * speed * filled
+    }
+}
+
+/// `a / b` as a float.
+fn ratio(a: usize, b: usize) -> f64 {
+    let a = f64::from(u32::try_from(a).unwrap_or(u32::MAX));
+    let b = f64::from(u32::try_from(b).unwrap_or(u32::MAX).max(1));
+    a / b
+}
+
+/// A small random number generator (`SplitMix64`): phrases need variety, not cryptography.
+#[derive(Debug, Clone)]
+pub struct Rng(u64);
+
+impl Rng {
+    pub const fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    const fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// A number from 0 up to 1.
+    fn unit(&mut self) -> f64 {
+        let bits = u32::try_from(self.next() >> 40).unwrap_or(0);
+        f64::from(bits) / f64::from(1u32 << 24)
+    }
+
+    /// An index picked with the given weights (none positive: the first).
+    fn pick(&mut self, weights: &[f64]) -> usize {
+        let total: f64 = weights.iter().filter(|w| **w > 0.0).sum();
+        if total <= 0.0 {
+            return 0;
+        }
+        let mut r = self.unit() * total;
+        for (i, &w) in weights.iter().enumerate() {
+            if w <= 0.0 {
+                continue;
+            }
+            if r < w {
+                return i;
+            }
+            r -= w;
+        }
+        weights.iter().rposition(|w| *w > 0.0).unwrap_or(0)
+    }
+}
+
+/// A phrase to read: its lesson, its notes as items, and the song notes to show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Phrase {
+    /// Its number, from 1.
+    pub number: i64,
+    pub lesson: usize,
+    pub items: Vec<Item>,
+    pub notes: Vec<Note>,
+    pub sig: i8,
+    /// An item that is new in it (it comes in now), if any.
+    pub new: Option<Item>,
+}
+
+/// The trainer: where the player is, and how every item has gone.
+pub struct Trainer {
+    stats: HashMap<String, Stats>,
+    unlocks: Vec<Unlock>,
+    /// How far through [`unlocks`] the player is.
+    level: usize,
+    phrases: i64,
+    /// The last phrases' notes, so none comes twice.
+    recent: VecDeque<Vec<i32>>,
+    rng: Rng,
+    /// Notes read, all told and since `today_from` (ms since 1970).
+    pub total_notes: u64,
+    pub today_notes: u64,
+    today_from: i64,
+}
+
+impl Trainer {
+    /// The trainer after the history `attempts` (in the order played), at `now_ms`, with
+    /// `today_from` the start of today (ms since 1970).
+    pub fn new(attempts: &[Attempt], now_ms: i64, today_from: i64, seed: u64) -> Self {
+        let mut t = Self {
+            stats: HashMap::new(),
+            unlocks: unlocks(),
+            level: 0,
+            phrases: 0,
+            recent: VecDeque::new(),
+            rng: Rng::new(seed),
+            total_notes: 0,
+            today_notes: 0,
+            today_from,
+        };
+        let mut i = 0;
+        while let Some(first) = attempts.get(i) {
+            let phrase = first.phrase;
+            let end = attempts
+                .iter()
+                .skip(i)
+                .position(|a| a.phrase != phrase)
+                .map_or(attempts.len(), |n| i.saturating_add(n));
+            t.record(attempts.get(i..end).unwrap_or(&[]));
+            t.phrases = t.phrases.max(phrase);
+            i = end;
+        }
+        let _ = now_ms;
+        t
+    }
+
+    /// The step the player is at.
+    pub fn unlock(&self) -> Unlock {
+        self.unlocks.get(self.level).copied().unwrap_or(Unlock {
+            lesson: 0,
+            notes: 3,
+            moves: 1,
+        })
+    }
+
+    pub fn lesson(&self) -> &'static Lesson {
+        LESSONS.get(self.unlock().lesson).unwrap_or(&LESSONS[0])
+    }
+
+    /// The items of `lesson` (its first `notes` notes).
+    fn items(lesson: &Lesson, notes: usize) -> Vec<Item> {
+        lesson
+            .notes
+            .iter()
+            .take(notes)
+            .map(|&(diatonic, alter)| item(lesson, diatonic, alter))
+            .collect()
+    }
+
+    /// The items of the step the player is at, with how strong each is (0 to 1), whether it is
+    /// secure, and whether it just came in.
+    pub fn current_items(&self) -> Vec<(Item, f64, bool)> {
+        let u = self.unlock();
+        Self::items(self.lesson(), u.notes)
+            .into_iter()
+            .map(|it| {
+                let s = self.stats.get(&it.id());
+                (it, s.map_or(0.0, Stats::strength), s.is_some_and(Stats::secure))
+            })
+            .collect()
+    }
+
+    /// Takes in a phrase's attempts: each item's stats, the count of notes read, and the next
+    /// step once every item of this one is secure. Returns the step's lesson name and the new
+    /// note when the player moved on.
+    pub fn record(&mut self, attempts: &[Attempt]) -> Option<String> {
+        for a in attempts {
+            self.stats.entry(a.item.clone()).or_default().add(a);
+            self.total_notes = self.total_notes.saturating_add(1);
+            if a.t_ms >= self.today_from {
+                self.today_notes = self.today_notes.saturating_add(1);
+            }
+        }
+        let u = self.unlock();
+        let all_secure = Self::items(self.lesson(), u.notes)
+            .iter()
+            .all(|it| self.stats.get(&it.id()).is_some_and(Stats::secure));
+        let more = self.level.saturating_add(1) < self.unlocks.len();
+        if !(all_secure && more) {
+            return None;
+        }
+        self.level = self.level.saturating_add(1);
+        let next = self.unlock();
+        let lesson = self.lesson();
+        Some(if next.lesson != u.lesson {
+            format!("New: {}", lesson.name)
+        } else if next.notes > u.notes {
+            let n = lesson.notes.get(next.notes.saturating_sub(1)).copied();
+            n.map_or_else(
+                || format!("Next step in {}", lesson.name),
+                |(d, a)| format!("New note: {}", item(lesson, d, a).name()),
+            )
+        } else {
+            format!("Now with {} ({})", moves_name(next.moves), lesson.name)
+        })
+    }
+
+    /// Picks the lesson for the next phrase: mostly the current one; sometimes an earlier one,
+    /// the one most in need of practice.
+    fn pick_lesson(&mut self, now_ms: i64) -> Unlock {
+        let current = self.unlock();
+        if self.rng.unit() < CURRENT_SHARE {
+            return current;
+        }
+        // Earlier lessons, as far as they went: the last step reached in each.
+        let mut earlier: Vec<Unlock> = Vec::new();
+        for u in self.unlocks.iter().take(self.level) {
+            if u.lesson == current.lesson {
+                continue;
+            }
+            if let Some(e) = earlier.iter_mut().find(|e| e.lesson == u.lesson) {
+                *e = *u;
+            } else {
+                earlier.push(*u);
+            }
+        }
+        let needs: Vec<f64> = earlier
+            .iter()
+            .map(|u| {
+                let lesson = LESSONS.get(u.lesson).unwrap_or(&LESSONS[0]);
+                Self::items(lesson, u.notes)
+                    .iter()
+                    .map(|it| self.stats.get(&it.id()).map_or(1.5, |s| s.need(now_ms)))
+                    .sum::<f64>()
+            })
+            .collect();
+        if earlier.is_empty() {
+            return current;
+        }
+        let i = self.rng.pick(&needs);
+        earlier.get(i).copied().unwrap_or(current)
+    }
+
+    /// The next phrase to read, starting at song beat `beat`, at `now_ms`.
+    pub fn next_phrase(&mut self, beat: f64, now_ms: i64) -> Phrase {
+        let u = self.pick_lesson(now_ms);
+        let lesson = LESSONS.get(u.lesson).unwrap_or(&LESSONS[0]);
+        let items = Self::items(lesson, u.notes);
+        let needs: Vec<f64> = items
+            .iter()
+            .map(|it| self.stats.get(&it.id()).map_or(1.5, |s| s.need(now_ms)))
+            .collect();
+        // A note that is new now (barely tried) comes up at least twice.
+        let new = items
+            .iter()
+            .position(|it| self.stats.get(&it.id()).is_none_or(|s| s.attempts < 3))
+            .filter(|_| u.notes > lesson.start.min(lesson.notes.len()) || u.lesson > 0);
+        let mut chosen: Option<Vec<usize>> = None;
+        for _ in 0..30 {
+            let line = generate(lesson, &items, &needs, u.moves, &mut self.rng);
+            let pitches: Vec<i32> = line
+                .iter()
+                .filter_map(|&i| items.get(i))
+                .map(|it| it.diatonic)
+                .collect();
+            let fresh = !self.recent.contains(&pitches);
+            let has_new = new.is_none_or(|n| line.iter().filter(|&&i| i == n).count() >= 2);
+            if fresh && has_new {
+                chosen = Some(line);
+                break;
+            }
+            if chosen.is_none() && fresh {
+                chosen = Some(line);
+            }
+        }
+        let line = chosen.unwrap_or_else(|| generate(lesson, &items, &needs, u.moves, &mut self.rng));
+        let phrase_items: Vec<Item> = line.iter().filter_map(|&i| items.get(i).copied()).collect();
+        self.recent
+            .push_back(phrase_items.iter().map(|it| it.diatonic).collect());
+        while self.recent.len() > 50 {
+            self.recent.pop_front();
+        }
+        self.phrases = self.phrases.saturating_add(1);
+        let notes = phrase_items
+            .iter()
+            .enumerate()
+            .map(|(i, it)| Note {
+                key: it.key(),
+                hand: lesson.hand,
+                finger: (i == 0).then(|| finger(lesson, it.diatonic)).flatten(),
+                beat: beat + f64::from(u32::try_from(i).unwrap_or(0)),
+                len: 1.0,
+                velocity: 80,
+                letter: u8::try_from(it.diatonic.rem_euclid(7)).unwrap_or(0),
+            })
+            .collect();
+        Phrase {
+            number: self.phrases,
+            lesson: u.lesson,
+            new: new.and_then(|n| items.get(n).copied()),
+            items: phrase_items,
+            notes,
+            sig: lesson.sig,
+        }
+    }
+}
+
+/// "steps", "skips", "4ths", "5ths".
+const fn moves_name(moves: u8) -> &'static str {
+    match moves {
+        0 | 1 => "steps",
+        2 => "skips (3rds)",
+        3 => "4ths",
+        _ => "5ths",
+    }
+}
+
+/// The item for a note of `lesson`.
+fn item(lesson: &Lesson, diatonic: i32, alter: i8) -> Item {
+    let clef = match lesson.hand {
+        Hand::Right => Clef::Treble,
+        Hand::Left => Clef::Bass,
+    };
+    let letter = u8::try_from(diatonic.rem_euclid(7)).unwrap_or(0);
+    Item {
+        clef,
+        diatonic,
+        alter,
+        from_key: alter != 0 && signature_alter(letter, lesson.sig) == alter,
+    }
+}
+
+/// How the key signature of `sig` sharps or flats alters `letter` (0 = C).
+fn signature_alter(letter: u8, sig: i8) -> i8 {
+    const SHARPS: [u8; 7] = [3, 0, 4, 1, 5, 2, 6];
+    const FLATS: [u8; 7] = [6, 2, 5, 1, 4, 0, 3];
+    let n = usize::from(sig.unsigned_abs().min(7));
+    if sig > 0 && SHARPS.iter().take(n).any(|&l| l == letter) {
+        1
+    } else if sig < 0 && FLATS.iter().take(n).any(|&l| l == letter) {
+        -1
+    } else {
+        0
+    }
+}
+
+/// The finger for `diatonic` in a five-finger position.
+fn finger(lesson: &Lesson, diatonic: i32) -> Option<u8> {
+    let thumb = lesson.thumb?;
+    let f = match lesson.hand {
+        Hand::Right => diatonic.wrapping_sub(thumb).wrapping_add(1),
+        Hand::Left => thumb.wrapping_sub(diatonic).wrapping_add(1),
+    };
+    u8::try_from(f).ok().filter(|f| (1..=5).contains(f))
+}
+
+/// A phrase of [`PHRASE`] notes from `items` (indices into it), moving at most `moves` steps:
+/// starting on the key note or a note of its chord, mostly steps, some skips, back by step after
+/// a leap, now and then the first bar's shape again a step away, ending on the key note. Items
+/// with more `needs` come up more.
+fn generate(lesson: &Lesson, items: &[Item], needs: &[f64], moves: u8, rng: &mut Rng) -> Vec<usize> {
+    let max = i32::from(moves.max(1));
+    let pos = |i: usize| items.get(i).map_or(0, |it| it.diatonic);
+    let tonic = items.iter().position(|it| it.diatonic == lesson.tonic);
+    // The start: the key note, its 3rd or 5th if there; else any.
+    let chord: Vec<f64> = (0..items.len())
+        .map(|i| {
+            let from_tonic = pos(i).wrapping_sub(lesson.tonic).rem_euclid(7);
+            if [0, 2, 4].contains(&from_tonic) { 1.0 } else { 0.0 }
+        })
+        .collect();
+    let start = if chord.iter().any(|w| *w > 0.0) {
+        rng.pick(&chord)
+    } else {
+        rng.pick(&vec![1.0; items.len()])
+    };
+    let mut line = vec![start];
+    let sequence = rng.unit() < 0.35;
+    for n in 1..PHRASE {
+        let Some(&prev) = line.last() else { break };
+        // The last note: the key note when it can be reached.
+        if n == PHRASE.saturating_sub(1)
+            && let Some(t) = tonic
+            && pos(t).abs_diff(pos(prev)) <= max.unsigned_abs()
+        {
+            line.push(t);
+            continue;
+        }
+        // The second bar now and then repeats the first bar's shape from its first note.
+        if sequence && (5..PHRASE.saturating_sub(1)).contains(&n) {
+            let a = line.get(n.wrapping_sub(4)).copied().map(pos);
+            let b = line.get(n.wrapping_sub(5)).copied().map(pos);
+            if let (Some(a), Some(b)) = (a, b) {
+                let want = pos(prev).wrapping_add(a.wrapping_sub(b));
+                let left = u32::try_from(PHRASE.saturating_sub(1).saturating_sub(n)).unwrap_or(0);
+                let reach = max.unsigned_abs().saturating_mul(left);
+                if let Some(i) = items.iter().position(|it| it.diatonic == want)
+                    && tonic.is_none_or(|t| pos(i).abs_diff(pos(t)) <= reach)
+                {
+                    line.push(i);
+                    continue;
+                }
+            }
+        }
+        let last_move = line
+            .len()
+            .checked_sub(2)
+            .and_then(|i| line.get(i))
+            .map(|&p| pos(prev).wrapping_sub(pos(p)));
+        let run = run_length(&line, &pos);
+        let weights: Vec<f64> = (0..items.len())
+            .map(|i| {
+                let step = pos(i).wrapping_sub(pos(prev));
+                let size = step.unsigned_abs();
+                if size > max.unsigned_abs() {
+                    return 0.0;
+                }
+                let mut w = match size {
+                    0 if last_move == Some(0) => 0.0,
+                    0 => 0.3,
+                    1 => 6.0,
+                    2 => 3.0,
+                    3 => 1.3,
+                    _ => 1.0,
+                };
+                // After a leap, back by step or skip.
+                if let Some(m) = last_move
+                    && m.unsigned_abs() >= 3
+                    && size <= 2
+                    && size > 0
+                    && (m > 0) != (step > 0)
+                {
+                    w *= 3.0;
+                }
+                // Not too long in one direction.
+                if run >= 4 && size > 0 && last_move.is_some_and(|m| (m > 0) == (step > 0)) {
+                    w *= 0.2;
+                }
+                w * needs.get(i).copied().unwrap_or(1.0).mul_add(3.0, 1.0)
+            })
+            .collect();
+        // Only notes from which the key note can still be reached in the notes left.
+        let left = u32::try_from(PHRASE.saturating_sub(1).saturating_sub(n)).unwrap_or(0);
+        let reach = max.unsigned_abs().saturating_mul(left);
+        let reachable = |i: usize| tonic.is_none_or(|t| pos(i).abs_diff(pos(t)) <= reach);
+        let kept: Vec<f64> = weights
+            .iter()
+            .enumerate()
+            .map(|(i, &w)| if reachable(i) { w } else { 0.0 })
+            .collect();
+        let weights = if kept.iter().any(|w| *w > 0.0) { kept } else { weights };
+        line.push(rng.pick(&weights));
+    }
+    line
+}
+
+/// How many moves in a row went the same way at the end of `line`.
+fn run_length(line: &[usize], pos: &dyn Fn(usize) -> i32) -> usize {
+    let moves: Vec<i32> = line
+        .windows(2)
+        .filter_map(|w| match w {
+            [a, b] => Some(pos(*b).wrapping_sub(pos(*a)).signum()),
+            _ => None,
+        })
+        .collect();
+    let Some(&last) = moves.last() else { return 0 };
+    if last == 0 {
+        return 0;
+    }
+    moves.iter().rev().take_while(|&&m| m == last).count()
+}
+
+/// The attempts of `phrase` from the run's results: for each of its notes (by its index in
+/// the phrase), waiting: the first key and the time to it; paced: on time or not, and the
+/// offset. Notes not yet judged are left out.
+pub fn attempts_of(
+    phrase: &Phrase,
+    results: &[(usize, bool, Option<f64>, Option<u8>)],
+    paced: bool,
+    t_ms: i64,
+) -> Vec<Attempt> {
+    results
+        .iter()
+        .filter_map(|&(i, correct, ms, key)| {
+            let it = phrase.items.get(i)?;
+            Some(Attempt {
+                t_ms,
+                item: it.id(),
+                phrase: phrase.number,
+                paced,
+                correct,
+                ms,
+                wrong_key: key.filter(|_| !correct),
+            })
+        })
+        .collect()
+}
+
+/// A song of phrases: each starts a line on the staff, in its key.
+pub fn song_of(phrases: &[Phrase]) -> Song {
+    let mut notes = Vec::new();
+    let mut breaks = Vec::new();
+    let mut keys = Vec::new();
+    for p in phrases {
+        if let Some(first) = p.notes.first() {
+            breaks.push(first.beat);
+            keys.push((first.beat, p.sig));
+        }
+        notes.extend(p.notes.iter().copied());
+    }
+    Song {
+        name: NAME.to_owned(),
+        notes,
+        bpm: None,
+        key: None,
+        per_beat: 1,
+        breaks,
+        keys,
+    }
+}
+
+/// The trainer's song's name.
+pub const NAME: &str = "Sight reading";
+
+/// The trainer at work: the phrases in the run's song, judged as they are played, the next one
+/// added as the one before starts, so a line is always there to read ahead.
+pub struct Session {
+    pub trainer: Trainer,
+    /// The phrases of the run's song, in order; the first `judged` are done.
+    phrases: Vec<Phrase>,
+    judged: usize,
+    /// How the last phrase went, and the last step on (shown above the music).
+    pub message: Option<String>,
+    pub news: Option<String>,
+}
+
+impl Session {
+    /// A session with the first two phrases ready.
+    pub fn new(mut trainer: Trainer, now_ms: i64) -> Self {
+        let first = trainer.next_phrase(0.0, now_ms);
+        let second = trainer.next_phrase(beats(PHRASE), now_ms);
+        Self {
+            trainer,
+            phrases: vec![first, second],
+            judged: 0,
+            message: None,
+            news: None,
+        }
+    }
+
+    /// The song of the phrases ready: what the page shows.
+    pub fn song(&self) -> Song {
+        song_of(&self.phrases)
+    }
+
+    /// A run through the phrases ready; waiting, it starts at the first note at once.
+    pub fn run(&self, wait: bool) -> crate::waterfall::Run {
+        let mut run = crate::waterfall::Run::new(self.song(), wait);
+        run.start_now();
+        run
+    }
+
+    /// After the keys of a frame (at `now_ms`): judges the phrases played through, adds the
+    /// next phrase once the one before it is being read, and drops finished phrases (two at a
+    /// time, so the page's lines keep their places). Returns the attempts to record.
+    pub fn step(&mut self, run: &mut crate::waterfall::Run, now_ms: i64) -> Vec<Attempt> {
+        let next = run.next_note().unwrap_or(run.song.notes.len());
+        let mut out = Vec::new();
+        while self.judged < self.phrases.len() && next >= self.judged.saturating_add(1).saturating_mul(PHRASE) {
+            let Some(phrase) = self.phrases.get(self.judged) else {
+                break;
+            };
+            let first = self.judged.saturating_mul(PHRASE);
+            let results: Vec<(usize, bool, Option<f64>, Option<u8>)> = (0..PHRASE)
+                .map(|i| {
+                    let n = first.saturating_add(i);
+                    if run.wait {
+                        run.attempts.iter().find(|a| a.note == n).map_or_else(
+                            || (i, run.status(n) == crate::waterfall::Status::Hit, None, None),
+                            |a| (i, a.correct, Some(a.secs * 1000.0), Some(a.key)),
+                        )
+                    } else {
+                        let offset = run.hits.iter().find(|h| h.note == n).and_then(|h| h.offset_ms);
+                        (i, run.status(n) == crate::waterfall::Status::Hit, offset, None)
+                    }
+                })
+                .collect();
+            let attempts = attempts_of(phrase, &results, !run.wait, now_ms);
+            self.message = Some(summary(&attempts));
+            if let Some(news) = self.trainer.record(&attempts) {
+                self.news = Some(news);
+            }
+            out.extend(attempts);
+            self.judged = self.judged.saturating_add(1);
+        }
+        // The phrase after the one being read is always there.
+        let current = next / PHRASE;
+        while self.phrases.len() < current.saturating_add(2) {
+            let beat = beats(self.phrases.len().saturating_mul(PHRASE));
+            let p = self.trainer.next_phrase(beat, now_ms);
+            run.song.breaks.push(beat);
+            run.song.keys.push((beat, p.sig));
+            run.extend(p.notes.iter().copied());
+            self.phrases.push(p);
+        }
+        // Two finished phrases go together: the lines on the page keep their places.
+        if current >= 2 && self.judged >= 2 {
+            run.rebase(PHRASE.saturating_mul(2), beats(PHRASE.saturating_mul(2)));
+            self.phrases.drain(..2);
+            self.judged = self.judged.saturating_sub(2);
+        }
+        out
+    }
+}
+
+/// `n` beats, one note a beat.
+fn beats(n: usize) -> f64 {
+    f64::from(u32::try_from(n).unwrap_or(u32::MAX))
+}
+
+/// "7 of 8 right first time, 0.9 s a note" (waiting); "8 of 8 on time" (paced).
+fn summary(attempts: &[Attempt]) -> String {
+    let right = attempts.iter().filter(|a| a.correct).count();
+    let paced = attempts.iter().any(|a| a.paced);
+    if paced {
+        return format!("{right} of {} on time", attempts.len());
+    }
+    let mut times: Vec<f64> = attempts.iter().filter_map(|a| a.ms).collect();
+    times.sort_by(f64::total_cmp);
+    let median = times.get(times.len() / 2).map(|ms| ms / 1000.0);
+    median.map_or_else(
+        || format!("{right} of {} right first time", attempts.len()),
+        |s| format!("{right} of {} right first time, {s:.1} s a note", attempts.len()),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn attempt(item: Item, phrase: i64, correct: bool, ms: f64) -> Attempt {
+        Attempt {
+            t_ms: 1_000,
+            item: item.id(),
+            phrase,
+            paced: false,
+            correct,
+            ms: Some(ms),
+            wrong_key: None,
+        }
+    }
+
+    #[test]
+    fn items_are_named_and_keyed() {
+        let c4 = item(&LESSONS[0], C4, 0);
+        assert_eq!((c4.id(), c4.key()), ("treble C4".to_owned(), 60));
+        // Bb3 in F major comes from the key signature; G#4 in A minor has its own sign.
+        let bb = item(&LESSONS[5], C3 + 6, -1);
+        assert_eq!((bb.id(), bb.key()), ("bass Bb3 key".to_owned(), 58));
+        let gs = item(&LESSONS[14], C4 + 4, 1);
+        assert_eq!((gs.id(), gs.key()), ("treble G#4 sign".to_owned(), 68));
+        // The left hand's G position: G2 is key 43.
+        assert_eq!(item(&LESSONS[3], C2 + 4, 0).key(), 43);
+    }
+
+    #[test]
+    fn the_steps_go_note_by_note_then_moves() {
+        let u = unlocks();
+        // C position: C D E together, then F, then G (steps), then skips.
+        assert_eq!(
+            u.get(..4).unwrap(),
+            &[
+                Unlock {
+                    lesson: 0,
+                    notes: 3,
+                    moves: 1
+                },
+                Unlock {
+                    lesson: 0,
+                    notes: 4,
+                    moves: 1
+                },
+                Unlock {
+                    lesson: 0,
+                    notes: 5,
+                    moves: 1
+                },
+                Unlock {
+                    lesson: 0,
+                    notes: 5,
+                    moves: 2
+                },
+            ]
+        );
+        assert_eq!(u.get(4).unwrap().lesson, 1);
+        // Every lesson's notes are spelled within two of their letter and keyed sensibly.
+        for l in &LESSONS {
+            for &(d, a) in l.notes {
+                let it = item(l, d, a);
+                assert!((24..=96).contains(&it.key()), "{}", it.id());
+            }
+            assert!(
+                l.notes.iter().any(|&(d, _)| d == l.tonic),
+                "{} has its key note",
+                l.name
+            );
+        }
+    }
+
+    #[test]
+    fn a_phrase_reads_like_music() {
+        let mut t = Trainer::new(&[], 0, 0, 7);
+        for _ in 0..200 {
+            let p = t.next_phrase(0.0, 0);
+            assert_eq!(p.items.len(), PHRASE);
+            let lesson = &LESSONS[p.lesson];
+            // Within the lesson's notes; steps only at the start; ends on the key note.
+            for w in p.items.windows(2) {
+                assert!(w[0].diatonic.abs_diff(w[1].diatonic) <= 1, "{p:?}");
+            }
+            assert_eq!(p.items.last().unwrap().diatonic, lesson.tonic);
+            assert!(p.items.iter().all(|it| [C4, C4 + 1, C4 + 2].contains(&it.diatonic)));
+            // The first note has its finger in the five-finger position.
+            assert_eq!(p.notes[0].finger, finger(lesson, p.items[0].diatonic));
+            assert!(p.notes[0].finger.is_some());
+        }
+    }
+
+    #[test]
+    fn no_phrase_comes_twice_in_a_row() {
+        let mut t = Trainer::new(&[], 0, 0, 3);
+        let mut last: Vec<i32> = Vec::new();
+        for _ in 0..100 {
+            let p: Vec<i32> = t.next_phrase(0.0, 0).items.iter().map(|it| it.diatonic).collect();
+            assert_ne!(p, last);
+            last = p;
+        }
+    }
+
+    #[test]
+    fn secure_notes_bring_the_next_one() {
+        let lesson = &LESSONS[0];
+        let notes: Vec<Item> = Trainer::items(lesson, 3);
+        let mut history = Vec::new();
+        // Five phrases with every note right and quick: not yet (six attempts each needed)...
+        for phrase in 1..=5 {
+            for it in &notes {
+                history.push(attempt(*it, phrase, true, 700.0));
+            }
+        }
+        let t = Trainer::new(&history, 0, 0, 1);
+        assert_eq!(
+            t.unlock(),
+            Unlock {
+                lesson: 0,
+                notes: 3,
+                moves: 1
+            }
+        );
+        // ... a sixth: F4 comes in.
+        for it in &notes {
+            history.push(attempt(*it, 6, true, 700.0));
+        }
+        let mut t = Trainer::new(&history, 0, 0, 1);
+        assert_eq!(
+            t.unlock(),
+            Unlock {
+                lesson: 0,
+                notes: 4,
+                moves: 1
+            }
+        );
+        assert_eq!(t.total_notes, 18);
+        // The new note comes up at least twice in the next phrase, and is named as new.
+        let p = t.next_phrase(0.0, 0);
+        if p.lesson == 0 {
+            assert_eq!(p.new.map(Item::id), Some("treble F4".to_owned()));
+            assert!(p.items.iter().filter(|it| it.diatonic == C4 + 3).count() >= 2);
+        }
+    }
+
+    #[test]
+    fn slow_or_wrong_notes_hold_the_step() {
+        let notes: Vec<Item> = Trainer::items(&LESSONS[0], 3);
+        let mut history = Vec::new();
+        for phrase in 1..=10 {
+            for (i, it) in notes.iter().enumerate() {
+                // E4 always takes 3 seconds.
+                history.push(attempt(*it, phrase, true, if i == 2 { 3000.0 } else { 600.0 }));
+            }
+        }
+        let t = Trainer::new(&history, 0, 0, 1);
+        assert_eq!(t.unlock().notes, 3);
+        let strong: Vec<bool> = t.current_items().iter().map(|&(_, _, secure)| secure).collect();
+        assert_eq!(strong, vec![true, true, false]);
+        // A weak note comes up more than when it is secure.
+        let share = |mut t: Trainer| {
+            let (mut e, mut all) = (0, 0);
+            for _ in 0..300 {
+                let p = t.next_phrase(0.0, 1_000);
+                e += p.items.iter().filter(|it| it.diatonic == C4 + 2).count();
+                all += p.items.len();
+            }
+            ratio(e, all)
+        };
+        let fast: Vec<Attempt> = history
+            .iter()
+            .map(|a| Attempt {
+                ms: Some(600.0),
+                ..a.clone()
+            })
+            // The fast history moves on to F4: compare at the same step, so leave the last phrase.
+            .filter(|a| a.phrase <= 5)
+            .collect();
+        let (weak, secure) = (share(t), share(Trainer::new(&fast, 0, 0, 1)));
+        assert!(weak > secure * 1.2, "E4 weak {weak:.2}, secure {secure:.2}");
+    }
+
+    #[test]
+    fn phrases_make_a_song_a_line_each() {
+        let mut t = Trainer::new(&[], 0, 0, 5);
+        let a = t.next_phrase(0.0, 0);
+        let b = t.next_phrase(8.0, 0);
+        let s = song_of(&[a, b]);
+        assert_eq!(s.notes.len(), 16);
+        assert_eq!(s.breaks, vec![0.0, 8.0]);
+        assert_eq!(s.keys, vec![(0.0, 0), (8.0, 0)]);
+        assert_eq!(s.name, NAME);
+    }
+
+    #[test]
+    fn a_session_keeps_a_line_ahead() {
+        let t = Trainer::new(&[], 0, 0, 9);
+        let mut session = Session::new(t, 0);
+        let mut run = session.run(true);
+        assert_eq!(run.song.notes.len(), 2 * PHRASE);
+        assert_eq!(run.song.breaks, vec![0.0, 8.0]);
+        let mut time = 0.0;
+        let mut recorded = Vec::new();
+        // Play four phrases, the first note of each wrong first.
+        for _ in 0..4 * PHRASE {
+            run.look(time);
+            let i = run.next_note().unwrap();
+            let key = run.song.notes[i].key;
+            if i.is_multiple_of(PHRASE) {
+                run.press(key.wrapping_add(1), Some(80), 0.0, 60.0, time + 0.5);
+            }
+            time += 0.8;
+            run.advance(None, 1.0, 60.0);
+            assert!(run.press(key, Some(80), 0.0, 60.0, time));
+            recorded.extend(session.step(&mut run, 1_000));
+            // Never more than four phrases in the song, always one ahead of the current.
+            assert!(run.song.notes.len() <= 4 * PHRASE);
+            let next = run.next_note().unwrap();
+            assert!(run.song.notes.len() >= (next / PHRASE + 2) * PHRASE);
+        }
+        assert_eq!(recorded.len(), 4 * PHRASE);
+        let wrong: Vec<bool> = recorded.iter().map(|a| a.correct).collect();
+        assert_eq!(wrong.iter().filter(|c| !**c).count(), 4);
+        assert!(recorded.iter().all(|a| a.ms.is_some()));
+        assert!(recorded[0].wrong_key.is_some() && recorded[1].wrong_key.is_none());
+        assert!(
+            session
+                .message
+                .as_deref()
+                .unwrap()
+                .starts_with("7 of 8 right first time")
+        );
+        assert_eq!(session.trainer.total_notes, 32);
+    }
+
+    #[test]
+    fn attempts_come_from_the_run() {
+        let mut t = Trainer::new(&[], 0, 0, 5);
+        let p = t.next_phrase(0.0, 0);
+        let a = attempts_of(
+            &p,
+            &[(0, true, Some(800.0), Some(60)), (1, false, Some(2000.0), Some(65))],
+            false,
+            5,
+        );
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0].wrong_key, None);
+        assert_eq!(a[1].wrong_key, Some(65));
+        assert_eq!(a[1].item, p.items[1].id());
+        assert_eq!(a[1].phrase, p.number);
+    }
+}

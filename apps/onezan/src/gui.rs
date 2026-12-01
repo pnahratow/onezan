@@ -136,7 +136,13 @@ fn open(mut opts: Options) -> Result<()> {
         native,
         Box::new(move |cc| {
             made.set(true);
-            Ok(Box::new(App::new(&cc.egui_ctx, &opts, shared, store, settings)))
+            let reading = settings.reading;
+            let mut app = App::new(&cc.egui_ctx, &opts, shared, store, settings);
+            // The trainer comes back as it was left (its history read now).
+            if reading {
+                app.set_reading(true);
+            }
+            Ok(Box::new(app))
         }),
         &event_loop,
     );
@@ -315,6 +321,8 @@ struct Notes {
     silent: bool,
     /// The song is shown on the staff, not as falling notes.
     staff: bool,
+    /// The sight-reading trainer, while it is on (it takes the place of the scale or song).
+    reading: Option<Box<crate::reading::Session>>,
 }
 
 /// A window of the app: its title, the app's id (the X11 class, which desktops match to
@@ -500,6 +508,7 @@ impl App {
             play_notes: self.notes.play,
             notes_silent: self.notes.silent,
             staff: self.notes.staff,
+            reading: self.notes.reading.is_some(),
             theme: theme_name(self.theme).map(str::to_owned),
             piano_volume: Some(self.piano_volume).filter(|v| (v - 1.0).abs() > f32::EPSILON),
             song: self.notes.song.as_ref().map(|(_, p)| p.clone()),
@@ -1082,7 +1091,13 @@ impl App {
         }
         // The fingering shown widens it too, but only while it is shown; so does a song falling.
         let song = self.notes.song.as_ref().filter(|_| self.notes.on).map(|(s, _)| s);
-        let shown = self.preview.shown(self.exercise);
+        // Reading: the keys give nothing away.
+        let preview = if self.notes.reading.is_some() && self.notes.on {
+            Preview::Off
+        } else {
+            self.preview
+        };
+        let shown = preview.shown(self.exercise);
         let mut range = shown.keys().fold(self.range.clone(), |r, key| keyboard::widen(&r, key));
         for n in song.map_or(&[][..], |s| s.notes.as_slice()) {
             range = keyboard::widen(&range, n.key);
@@ -1249,6 +1264,9 @@ impl App {
 
     /// The song that falls: the one opened, else the scale shown.
     fn falling_song(&self) -> Option<Cow<'_, Song>> {
+        if let Some(r) = &self.notes.reading {
+            return Some(Cow::Owned(r.song()));
+        }
         match (&self.notes.song, self.preview) {
             (Some((song, _)), _) => Some(Cow::Borrowed(song)),
             (None, Preview::Scale(s)) => Some(Cow::Owned(Song::scale(s, self.exercise))),
@@ -1258,6 +1276,9 @@ impl App {
 
     /// The name of the song that falls, without building a scale's notes.
     fn falling_name(&self) -> Option<Cow<'_, str>> {
+        if self.notes.reading.is_some() {
+            return Some(Cow::Borrowed(crate::reading::NAME));
+        }
         match (&self.notes.song, self.preview) {
             (Some((song, _)), _) => Some(Cow::Borrowed(song.name.as_str())),
             (None, Preview::Scale(s)) => Some(Cow::Owned(waterfall::exercise_name(s, self.exercise))),
@@ -1272,11 +1293,15 @@ impl App {
         if was {
             return;
         }
-        let Some(song) = self.falling_song().map(Cow::into_owned) else {
-            return;
-        };
         let wait = self.notes.wait;
-        self.notes.run = Some(Run::new(song, wait));
+        if let Some(r) = &self.notes.reading {
+            self.notes.run = Some(r.run(wait));
+        } else {
+            let Some(song) = self.falling_song().map(Cow::into_owned) else {
+                return;
+            };
+            self.notes.run = Some(Run::new(song, wait));
+        }
         if !wait && let Some(m) = self.metronome().cloned() {
             self.notes.started_metronome = !m.is_on();
             // Before it starts, or its first click would sound.
@@ -1446,7 +1471,12 @@ impl App {
         }
         // The scale's I chord, newly played, starts a run as Space does (not during one).
         let tonic = self.tonic_chord_held();
-        let by_chord = tonic && !self.notes.tonic_held && self.notes.on && !self.running();
+        let by_chord =
+            tonic && !self.notes.tonic_held && self.notes.on && !self.running() && self.notes.reading.is_none();
+        // Sight reading, waiting: always ready, the next phrase waits for its first note.
+        if self.notes.on && self.notes.wait && self.notes.reading.is_some() && self.notes.run.is_none() {
+            self.toggle_run();
+        }
         self.notes.tonic_held = tonic;
         if by_chord {
             self.toggle_run();
@@ -1458,9 +1488,18 @@ impl App {
             let beat = metronome.as_ref().and_then(|m| m.beat_now());
             // Play along: the metronome switched off stops the run.
             stopped = !run.wait && metronome.as_ref().is_some_and(|m| !m.is_on());
+            run.look(time);
             run.advance(beat, dt * bpm / 60.0, bpm);
             for (key, velocity, ago) in pressed {
                 run.press(key, velocity, ago, bpm, time);
+            }
+            if let Some(reading) = self.notes.reading.as_mut() {
+                let attempts = reading.step(run, crate::progress::now_ms());
+                if !attempts.is_empty()
+                    && let Some(r) = &self.recorder
+                {
+                    r.record_reading(attempts);
+                }
             }
             ctx.request_repaint();
         }
@@ -1536,6 +1575,9 @@ impl App {
     /// Once a run is played through: a scale exercise played along with the metronome is
     /// recorded, and a clean one moves the metronome up the ladder (see `ladder`).
     fn judge_run(&mut self) {
+        if self.notes.reading.is_some() {
+            return;
+        }
         let bpm = self.metronome().map(|m| m.bpm());
         let scale = match (&self.notes.song, self.preview) {
             (None, Preview::Scale(s)) => Some(s),
@@ -1615,30 +1657,14 @@ impl App {
             return;
         };
         let beat = run.map_or(-waterfall::COUNT_IN, Run::beat);
-        if self.notes.staff {
-            // The key: the scale's, or the one the file gives (none: C major's).
-            let sig = match (&self.notes.song, self.preview) {
-                (Some((s, _)), _) => s.key.map_or(0, |k| k.sharps),
-                (None, Preview::Scale(s)) => s.key_signature(),
-                (None, Preview::Off) => 0,
-            };
-            let colours = crate::staff::Colours {
-                paper: waterfall::BACKGROUND,
-                ink: Color32::from_gray(225),
-                lines: Color32::from_gray(150),
-                cursor: Color32::from_rgb(96, 165, 250),
-                hit: Color32::from_rgb(74, 222, 128),
-                missed: Color32::from_rgb(239, 68, 68),
-            };
-            // A strip at the top for what to do, clear of the music.
-            painter.rect_filled(area, 0.0, waterfall::BACKGROUND);
-            let page = egui::Rect::from_min_max(egui::pos2(area.left(), area.top() + STAFF_STRIP), area.max);
-            crate::staff::draw(&painter, page, &song, run, sig, beat, &colours);
+        // Sight reading is read from the staff, always.
+        let staff = self.notes.staff || self.notes.reading.is_some();
+        if staff {
+            self.draw_page(&painter, area, &song, run, beat);
         } else {
             waterfall::draw(&painter, area, &spans, &song, run, beat, bpm, time);
         }
         // Over the falling notes in the middle; in the strip above the staff, smaller.
-        let staff = self.notes.staff;
         let at = if staff {
             egui::pos2(area.center().x, STAFF_STRIP.mul_add(0.5, area.top()))
         } else {
@@ -1678,7 +1704,99 @@ impl App {
                 let left = (-r.beat()).ceil() as i64;
                 big(left.to_string(), 72.0);
             }
-            Some(_) => {}
+            Some(_) => {
+                if let Some(r) = &self.notes.reading {
+                    let text = match (&r.news, &r.message) {
+                        (Some(n), Some(m)) => format!("{n}   ·   {m}"),
+                        (Some(t), None) | (None, Some(t)) => t.clone(),
+                        (None, None) => "Play the notes as you read them".to_owned(),
+                    };
+                    big(text, 18.0);
+                }
+            }
+        }
+    }
+
+    /// The song on the staff as a page, with the strip above it for messages and, sight
+    /// reading, the strip below it for how the notes are going.
+    fn draw_page(&self, painter: &egui::Painter, area: egui::Rect, song: &Song, run: Option<&Run>, beat: f64) {
+        // The key: the trainer's phrase's, the scale's, or the one the file gives (none: C
+        // major's).
+        let sig = match (&self.notes.song, self.preview) {
+            _ if self.notes.reading.is_some() => song.keys.first().map_or(0, |k| k.1),
+            (Some((s, _)), _) => s.key.map_or(0, |k| k.sharps),
+            (None, Preview::Scale(s)) => s.key_signature(),
+            (None, Preview::Off) => 0,
+        };
+        let colours = crate::staff::Colours {
+            paper: waterfall::BACKGROUND,
+            ink: Color32::from_gray(225),
+            lines: Color32::from_gray(150),
+            cursor: Color32::from_rgb(96, 165, 250),
+            hit: Color32::from_rgb(74, 222, 128),
+            retry: Color32::from_rgb(251, 191, 36),
+            missed: Color32::from_rgb(239, 68, 68),
+        };
+        // A strip at the top for what to do, clear of the music; reading, one at the
+        // bottom for how the notes are going.
+        painter.rect_filled(area, 0.0, waterfall::BACKGROUND);
+        let bottom = if self.notes.reading.is_some() {
+            READING_STRIP
+        } else {
+            0.0
+        };
+        let page = egui::Rect::from_min_max(
+            egui::pos2(area.left(), area.top() + STAFF_STRIP),
+            egui::pos2(area.right(), area.bottom() - bottom),
+        );
+        crate::staff::draw(painter, page, song, run, sig, beat, &colours);
+        if let Some(r) = &self.notes.reading {
+            let strip = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - bottom), area.max);
+            reading_strip(painter, strip, r);
+        }
+    }
+
+    /// Switches the sight-reading trainer on (from the history) or off.
+    fn set_reading(&mut self, on: bool) {
+        self.stop_run();
+        if !on {
+            self.notes.reading = None;
+            return;
+        }
+        let history = self
+            .progress_path
+            .as_deref()
+            .map_or_else(Vec::new, crate::progress::readings);
+        let now = crate::progress::now_ms();
+        let seed = u64::try_from(now).unwrap_or(1) ^ 0x5EED;
+        let trainer = crate::reading::Trainer::new(&history, now, crate::progress::today_start_ms(), seed);
+        self.notes.reading = Some(Box::new(crate::reading::Session::new(trainer, now)));
+    }
+
+    /// Wait for me, and Play the notes.
+    fn run_switches(&mut self, ui: &mut egui::Ui) {
+        let mut wait = self.notes.wait;
+        if ui
+            .checkbox(&mut wait, "Wait for me")
+            .on_hover_text("The notes stop at the keys until you play them, with no metronome")
+            .changed()
+        {
+            self.notes.wait = wait;
+            self.stop_run();
+        }
+        let mut play = self.notes.play;
+        if ui
+            .checkbox(&mut play, "Play the notes")
+            .on_hover_text(
+                "While it runs (Start or Space), the app plays the falling notes through the instrument, \
+             to listen along",
+            )
+            .changed()
+        {
+            self.notes.play = play;
+            if !play {
+                self.release_notes();
+            }
         }
     }
 
@@ -1687,6 +1805,8 @@ impl App {
         let mut pick = false;
         let mut close = false;
         let mut key_scale = None;
+        let reading = self.notes.reading.is_some();
+        let mut set_reading = None;
         ui.horizontal(|ui| {
             ui.set_min_width(ui.available_width());
             let running = self.notes.run.as_ref().is_some_and(|r| !r.finished());
@@ -1694,36 +1814,26 @@ impl App {
                 .button(if running { "■ Stop" } else { "▶ Start" })
                 .on_hover_text("Space")
                 .clicked();
-            ui.selectable_value(&mut self.notes.staff, false, "Falling notes")
-                .on_hover_text("The notes fall onto the keys");
-            ui.selectable_value(&mut self.notes.staff, true, "Staff")
-                .on_hover_text("The notes in music notation, moving past a line where you play");
-            ui.separator();
-            let mut wait = self.notes.wait;
-            if ui
-                .checkbox(&mut wait, "Wait for me")
-                .on_hover_text("The notes stop at the keys until you play them, with no metronome")
-                .changed()
-            {
-                self.notes.wait = wait;
-                self.stop_run();
-            }
-            let mut play = self.notes.play;
-            if ui
-                .checkbox(&mut play, "Play the notes")
+            let mut on = reading;
+            if toggle(ui, &mut on, "Sight reading")
                 .on_hover_text(
-                    "While it runs (Start or Space), the app plays the falling notes through the instrument, \
-                     to listen along",
+                    "Read music from the staff: onezan picks what to read next from how each note has \
+                     gone, and brings in new notes as the ones so far become secure",
                 )
-                .changed()
+                .clicked()
             {
-                self.notes.play = play;
-                if !play {
-                    self.release_notes();
-                }
+                set_reading = Some(on);
+            }
+            if !reading {
+                ui.selectable_value(&mut self.notes.staff, false, "Falling notes")
+                    .on_hover_text("The notes fall onto the keys");
+                ui.selectable_value(&mut self.notes.staff, true, "Staff")
+                    .on_hover_text("The notes in music notation, a page at a time");
             }
             ui.separator();
-            if self.notes.song.is_none() && self.preview != Preview::Off {
+            self.run_switches(ui);
+            ui.separator();
+            if !reading && self.notes.song.is_none() && self.preview != Preview::Off {
                 let before = self.exercise;
                 exercise_controls(ui, &mut self.exercise);
                 if self.exercise != before {
@@ -1733,7 +1843,7 @@ impl App {
                 }
                 ui.separator();
             }
-            if let Some((song, path)) = &self.notes.song {
+            if !reading && let Some((song, path)) = &self.notes.song {
                 ui.label(RichText::new(format!("Song: {}", song.name)).strong())
                     .on_hover_text(path.display().to_string());
                 // The key, when the file says (notation programs write it; recordings often not). A
@@ -1751,6 +1861,9 @@ impl App {
                     }
                 }
                 close = ui.button("Close").on_hover_text("Close the song").clicked();
+            }
+            if reading {
+                return;
             }
             pick = ui
                 .button("Open song…")
@@ -1774,6 +1887,9 @@ impl App {
                 });
             }
         });
+        if let Some(on) = set_reading {
+            self.set_reading(on);
+        }
         if start {
             self.toggle_run();
         }
@@ -1792,6 +1908,51 @@ impl App {
 
 /// The strip above the staff for what to do (start, the count-in), in points.
 const STAFF_STRIP: f32 = 44.0;
+
+/// The strip below the staff while sight reading: the lesson and its notes, in points.
+const READING_STRIP: f32 = 64.0;
+
+/// While sight reading, below the music: the lesson, each of its notes with how strong it is
+/// (a bar filling up; green when secure), and how many notes were read.
+fn reading_strip(painter: &egui::Painter, strip: egui::Rect, session: &crate::reading::Session) {
+    let t = &session.trainer;
+    let weak = Color32::from_gray(150);
+    let left = strip.left() + 16.0;
+    let top = strip.top() + 6.0;
+    painter.text(
+        egui::pos2(left, top),
+        egui::Align2::LEFT_TOP,
+        t.lesson().name,
+        egui::FontId::proportional(15.0),
+        Color32::from_gray(230),
+    );
+    painter.text(
+        egui::pos2(strip.right() - 16.0, top),
+        egui::Align2::RIGHT_TOP,
+        format!("today {} notes   ·   all told {}", t.today_notes, t.total_notes),
+        egui::FontId::proportional(13.0),
+        weak,
+    );
+    let mut x = left;
+    let y = top + 24.0;
+    for (item, strength, secure) in t.current_items() {
+        let name = painter.layout_no_wrap(item.name(), egui::FontId::proportional(14.0), Color32::from_gray(220));
+        let w = name.size().x.max(26.0);
+        painter.galley(egui::pos2(x, y), name, Color32::from_gray(220));
+        let bar = egui::Rect::from_min_size(egui::pos2(x, y + 19.0), egui::vec2(w, 4.0));
+        painter.rect_filled(bar, 2.0, Color32::from_gray(60));
+        #[expect(clippy::cast_possible_truncation, reason = "0 to 1")]
+        #[expect(clippy::as_conversions, reason = "no as-free f64 to f32 conversion")]
+        let filled = (strength.clamp(0.0, 1.0) as f32) * w;
+        let fill = if secure {
+            Color32::from_rgb(74, 222, 128)
+        } else {
+            Color32::from_rgb(96, 165, 250)
+        };
+        painter.rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(filled, 4.0)), 2.0, fill);
+        x += w + 14.0;
+    }
+}
 
 /// Reads a MIDI file as a song, named after the file.
 fn read_song(path: &std::path::Path) -> Result<Song, String> {

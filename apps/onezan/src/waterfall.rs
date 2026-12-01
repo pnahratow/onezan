@@ -394,6 +394,21 @@ pub struct Run {
     pub hits: Vec<Hit>,
     /// Once played through and judged: what the tempo ladder says (empty: nothing).
     pub verdict: Option<String>,
+    /// Waiting: the first key played for each note while it was next, for the sight-reading
+    /// trainer.
+    pub attempts: Vec<Attempt>,
+    /// Waiting: the note that is next, and since when (the window's clock, seconds).
+    next_since: Option<(usize, f64)>,
+}
+
+/// Waiting: the first key played for a note while it was the next to play, and how long after
+/// it became next (seconds).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Attempt {
+    pub note: usize,
+    pub key: u8,
+    pub secs: f64,
+    pub correct: bool,
 }
 
 /// A note played: by which hand, how far from its beat (milliseconds, late positive; `None`
@@ -546,7 +561,88 @@ impl Run {
             flashes: Vec::new(),
             hits: Vec::new(),
             verdict: None,
+            attempts: Vec::new(),
+            next_since: None,
         }
+    }
+
+    /// Waiting: starts at the first note at once, without the count-in's lead.
+    pub fn start_now(&mut self) {
+        if self.wait {
+            self.beat = self.song.notes.first().map_or(0.0, |n| n.beat);
+        }
+    }
+
+    /// Adds notes after the song's last (the trainer's next phrase).
+    pub fn extend(&mut self, notes: impl IntoIterator<Item = Note>) {
+        for n in notes {
+            self.song.notes.push(n);
+            self.status.push(Status::Coming);
+        }
+        self.end = self.song.end();
+    }
+
+    /// Drops the first `notes` notes and moves the rest `beats` earlier, the clock with them:
+    /// the trainer's finished phrases go, so the song stays short.
+    pub fn rebase(&mut self, notes: usize, beats: f64) {
+        let notes = notes.min(self.song.notes.len());
+        self.song.notes.drain(..notes);
+        for n in &mut self.song.notes {
+            n.beat -= beats;
+        }
+        self.song.breaks.retain(|&b| b > beats);
+        for b in &mut self.song.breaks {
+            *b -= beats;
+        }
+        // The key in force at the new start stays, from beat 0.
+        let at_start = self.song.keys.iter().rfind(|&&(b, _)| b <= beats + 1e-6).copied();
+        self.song.keys.retain(|&(b, _)| b > beats + 1e-6);
+        for k in &mut self.song.keys {
+            k.0 -= beats;
+        }
+        if let Some((_, sig)) = at_start {
+            self.song.keys.insert(0, (0.0, sig));
+        }
+        self.status.drain(..notes);
+        self.beat -= beats;
+        self.origin = self.origin.map(|o| o + beats);
+        self.end = self.song.end();
+        self.hits.retain(|h| h.note >= notes);
+        for h in &mut self.hits {
+            h.note = h.note.wrapping_sub(notes);
+        }
+        self.attempts.retain(|a| a.note >= notes);
+        for a in &mut self.attempts {
+            a.note = a.note.wrapping_sub(notes);
+        }
+        self.next_since = self
+            .next_since
+            .filter(|&(i, _)| i >= notes)
+            .map(|(i, t)| (i.wrapping_sub(notes), t));
+    }
+
+    /// Waiting: notes which note is next from now (`time`: the window's clock, seconds), so
+    /// the time to its first key can be measured. Call every frame, before the keys.
+    pub fn look(&mut self, time: f64) {
+        if !self.wait {
+            return;
+        }
+        let next = self.status.iter().position(|s| *s == Status::Coming);
+        match (next, self.next_since) {
+            (Some(i), Some((j, _))) if i == j => {}
+            (Some(i), _) => self.next_since = Some((i, time)),
+            (None, _) => self.next_since = None,
+        }
+    }
+
+    /// Whether the first key played for note `i` was a wrong one.
+    pub fn first_try_wrong(&self, i: usize) -> bool {
+        self.attempts.iter().any(|a| a.note == i && !a.correct)
+    }
+
+    /// The note that is next to play (waiting) or the first not yet judged.
+    pub fn next_note(&self) -> Option<usize> {
+        self.status.iter().position(|s| *s == Status::Coming)
     }
 
     pub const fn beat(&self) -> f64 {
@@ -668,6 +764,19 @@ impl Run {
             *s = Status::Hit;
             true
         });
+        // Waiting: the first key for the note that is next, with the time it took.
+        if self.wait
+            && let Some((i, since)) = self.next_since
+            && !self.attempts.iter().any(|a| a.note == i)
+        {
+            let ago_secs = if bpm > 0.0 { ago.max(0.0) * 60.0 / bpm } else { 0.0 };
+            self.attempts.push(Attempt {
+                note: i,
+                key,
+                secs: (time - ago_secs - since).max(0.0),
+                correct: hit && found == Some(i),
+            });
+        }
         if let Some(i) = found.filter(|_| hit)
             && let Some(n) = self.song.notes.get(i)
         {
