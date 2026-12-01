@@ -1,25 +1,25 @@
 # onezan: status
 
-Last updated: 2026-11-27. Read this first when resuming.
+Last updated: 2026-12-01. Read this first when resuming.
 
 ## Where we are
 
-**Branch `polish-0.3`** (since 2026-11-27): 0.2.0 stands as released for a while. The polish work
-goes onto this long-lived branch and becomes 0.3.0 only when the app has real polish; master
-stays at 0.2.0 until then. Done there so far: plugins that crash onezan are skipped at the next
-start, and scanning is cached (ROADMAP.md, Part 1, item 2); the first run explains itself
-(item 3); a message box when the window cannot open; the window fits small screens; scale
-exercises (item 4: hands, octaves, evenness, tempo ladder; research in
-docs/research/learning-scales.md). Hand checks owed: QA.md.
+**Branch `polish-0.3`**: everything for 0.3.0 goes here (the name is older than the plan; it
+stays). master stays at 0.2.0 until 0.3.0 is out. Done there so far: plugins that crash onezan
+are skipped at the next start, and scanning is cached (ROADMAP.md, Part 1, item 2); the first
+run explains itself (item 3); a message box when the window cannot open; the window fits small
+screens; scale exercises (item 4: hands, octaves, evenness, tempo ladder, calibration, a results
+card with stars, up to 4 notes a click; research in docs/research/learning-scales.md). Hand
+checks owed: QA.md.
 
-**Scope reset on 2026-11-26.** What onezan does today is the release. No new features until it is
-out: the work now is fine-tuning, fixing rough edges and testing by hand on Linux and Windows,
-until there is nothing left that a new user would trip over.
+**New goal for 0.3.0 (2026-12-01): music notation and sight reading.** The scope reset of
+2026-11-26 ("no new features until a release") is lifted for this. 0.3.0 shows the scale
+exercises in standard notation and has a sight-reading trainer that adapts to the player. The
+plan is in ROADMAP.md, "Notation and sight reading". Polish and the hand checks still come
+before the release.
 
-The plans made before the reset (scale exercises with hands separately and contrary motion, a
-grand staff with notation, ASIO, CLAP plugins, more falling-notes features) are dropped, not
-postponed. What comes after the release is decided from scratch then. The old notes are in git:
-`git show 10463f2:docs/STATUS.md`.
+Still dropped from before the reset: ASIO, CLAP plugins, more falling-notes features. The old
+notes are in git: `git show 10463f2:docs/STATUS.md`.
 
 ## What the release contains
 

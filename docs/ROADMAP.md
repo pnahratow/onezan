@@ -1,9 +1,44 @@
 # onezan: roadmap
 
-Written 2026-11-27. A proposal, not a commitment: the scope reset in STATUS.md still holds, so
-everything marked "after the release" waits until 0.x is out and is decided again then.
+Written 2026-11-27, changed 2026-12-01: notation and sight reading are now the goal of 0.3.0
+(see "Notation and sight reading" below). The rest is a proposal, not a commitment.
 
-Two parts: what to do about onezan's weaknesses, and how the people it is for find it.
+What 0.3.0 is for, then two parts: what to do about onezan's weaknesses, and how the people it
+is for find it.
+
+## Notation and sight reading (0.3.0)
+
+Decided 2026-12-01. onezan learns to show music in standard notation, and to teach reading it.
+
+**The aim is to learn music**, not to copy a typing trainer. One idea is taken from keybr.com,
+and only one: onezan decides what to practise next from how the player is doing, as a spaced
+repetition system does for flashcards. The player never has to plan the order of learning and
+can trust that practising makes progress. Everything else (what is read, how, which skills
+build on which) follows how sight reading is taught.
+
+**The view**: the area above the keyboard shows falling notes or the staff, never both. The
+player picks one; the choice is remembered.
+
+Steps, in order:
+
+1. **A staff renderer** (staff.rs, Bravura): a single staff and the grand staff; noteheads
+   placed by the key's spelling, ledger lines, accidentals, key signature; a cursor at the
+   note to play; each note coloured once played (right or wrong; early or late). Pitch only at
+   first: no note lengths, beams or rests.
+2. **Scale exercises in notation**: the exercise being played, on the staff, with finger
+   numbers; the same run, judging and results card as with falling notes. The notes and their
+   spelling are already known and tested, so this proves the renderer.
+3. **Research: how sight reading is taught** (docs/research/sight-reading.md, like
+   learning-scales.md): landmark notes, reading by interval, reading ahead, not looking at the
+   hands, which skills come first. Before step 4, so the trainer follows real teaching.
+4. **The sight-reading trainer**, first version: short phrases generated to read like music
+   (mostly steps, some leaps), waiting for each note. Per note onezan keeps whether the first
+   key played was right and how long reading it took. Weak notes come back more often; a new
+   note (or skill) is added once the current ones are secure. The order of new material comes
+   from step 3. Pitch only, one hand.
+5. **Later, still for 0.3.0 if it fits**: both clefs on the grand staff, key signatures,
+   reading with the metronome, rhythm (note lengths, rests), two notes at once.
+
 
 ## Who it is for
 
@@ -21,7 +56,7 @@ that; onezan doesn't try to.
 Lessons and a curriculum, a song library, microphone input for acoustic pianos, a phone
 version. Each would make onezan a weaker copy of the subscription apps. Say so in the README.
 
-### Now (fits the polish phase)
+### Now
 
 1. **The RELEASE.md hand checklist** on Linux and real Windows. Nothing below matters if a new
    user trips in the first five minutes.
@@ -34,7 +69,7 @@ version. Each would make onezan a weaker copy of the subscription apps. Say so i
    *Done on `polish-0.3` (2026-11-27): C major on a first start, tips in the line above the
    keyboard, a note in Learn Song without a song, Surge XT suggested without a plugin.*
 
-### After the release: deepen the niche
+### Deepen the niche
 
 4. **Scales as exercises.** onezan sees the timing and velocity of every note, so it can score
    how even a scale is; no other app does that. A tempo ladder (clean at 60, then 66, ...),
