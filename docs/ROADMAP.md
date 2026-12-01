@@ -28,26 +28,34 @@ Steps, in order:
 2. **Scale exercises in notation**: the exercise being played, on the staff, with finger
    numbers; the same run, judging and results card as with falling notes. The notes and their
    spelling are already known and tested, so this proves the renderer.
-3. **Research: how sight reading is taught** (docs/research/sight-reading.md, like
-   learning-scales.md): landmark notes, reading by interval, reading ahead, not looking at the
-   hands, which skills come first. Before step 4, so the trainer follows real teaching.
-4. **The sight-reading trainer**, first version: short phrases generated to read like music
-   (mostly steps, some leaps), waiting for each note. Per note onezan keeps whether the first
-   key played was right and how long reading it took. Weak notes come back more often; a new
-   note (or skill) is added once the current ones are secure. The order of new material comes
-   from step 3. Pitch only, one hand.
-5. **Later, still for 0.3.0 if it fits**: both clefs on the grand staff, key signatures,
-   reading with the metronome, rhythm (note lengths, rests), two notes at once.
-
-
-## Who it is for
-
-People who already play or take lessons, own a MIDI keyboard (often a VST piano too) and want
-to drill scales with correct fingering and see which ones they neglect. Linux users most of
-all: they have almost nothing else that does this.
-
-Who it is not for: someone who wants to be taught piano from zero. Simply Piano and Flowkey do
-that; onezan doesn't try to.
+3. ~~**Research: how sight reading is taught**~~ Done: docs/research/sight-reading.md. What it
+   changes: good readers read about a second ahead and in groups, and the amount of sight
+   reading done predicts the skill best; no study shows flashcard drill carries over. So the
+   trainer always shows phrases, tracks more than single notes, and moves on to a steady pulse
+   early instead of only waiting.
+4. **The sight-reading trainer** (research section 10):
+   - **Items scheduled, phrases shown.** onezan tracks small items: a note on its staff (a
+     spelled pitch in its clef and key), and later the move to it (step, skip, 4th, 5th) and
+     short patterns (five-finger runs, broken triads). The player always reads a short phrase
+     generated to read like music (one key and position, mostly steps, some skips, a motif
+     repeated, ending on the tonic or dominant), never a lone note, never the same phrase
+     twice.
+   - **Per note**: whether the first key was right, which wrong key it was (neighbour, octave,
+     accidental missed, ...), and the time to it; in paced mode how far from the beat.
+   - **What comes next**: spaced repetition per item, across days. A phrase is mostly items
+     that are due or weak, padded with secure ones, at most one new item. An item is secure
+     at 90% first-key-right and a median under 1.5 s over its last 20 attempts (to test by
+     hand). New material unlocks in the order the method books and exam boards use: right
+     hand C position (C4–G4) steps, then skips; left hand C position (C3–G3); G and F
+     positions; 4ths and 5ths; the melody passed between the hands; leaving the position and
+     ledger lines; accidentals and key signatures (C, G, F, D, ...); hands together.
+   - **Two modes**: waiting, for material that is new; then with a click, once it is secure, at
+     a tempo stepped up like the scales' ladder: this trains keeping going and reading ahead,
+     which waiting cannot.
+   - **Volume**: notes and phrases read, per day and in total, shown to the player.
+   - Left to a teacher, and said so: posture, fingering, eyes off the hands, tone, ear.
+5. **Later, still for 0.3.0 if it fits**: rhythm (note lengths, rests, rhythm cells as items),
+   two notes at once, "light-out" trials that measure reading ahead.
 
 ## Part 1: weaknesses
 

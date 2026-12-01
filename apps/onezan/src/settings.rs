@@ -54,6 +54,9 @@ pub struct Settings {
     /// Playing along without hearing the metronome.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub notes_silent: bool,
+    /// The notes view shows the song on the staff instead of falling notes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub staff: bool,
     /// "light"; missing: dark.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
@@ -262,6 +265,7 @@ mod tests {
             wait: true,
             play_notes: true,
             notes_silent: true,
+            staff: true,
             theme: Some("light".into()),
             piano_volume: Some(0.7),
             song: Some(PathBuf::from("/songs/Für Elise.mid")),
@@ -292,6 +296,7 @@ mod tests {
             wait: false,
             play_notes: false,
             notes_silent: false,
+            staff: false,
             theme: None,
             piano_volume: None,
             song: None,

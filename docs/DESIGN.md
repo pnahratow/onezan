@@ -100,7 +100,8 @@ apps/onezan/            no command (or `gui`): the window; CLI: list [--all] | m
                         with its offset in ms and velocity: Run::evenness), drawing
   staff.rs              music notation with Bravura (assets/fonts/, SIL OFL 1.1, embedded
                         unchanged: a subset may not keep the name): the clef and key signature
-                        in each row of the scales window
+                        in each row of the scales window; a song on the staff (the notes
+                        view's Staff), see "The staff"
 apps/onezan/build.rs    embeds assets/piano/*.sf2 when present (cfg onezan_piano), else warns;
                         on Windows (MinGW) compiles the exe's icon in
 build/                  fetch-piano.sh (the built-in piano into assets/piano/, git-ignored);
@@ -511,6 +512,8 @@ window is narrow. It switches the top between the editor (hidden, not closed: X1
 `ShowWindow(SW_HIDE)`) and the notes. In the notes view the bar and the chord line move to the
 top, so the notes fall straight onto the keys.
 
+- **Falling notes or Staff** (the controls row; `staff` in settings.json): the same song and run,
+  drawn as falling notes or in notation (see "The staff"). Never both.
 - **What falls**: a song opened with "Open song…" (rfd, through the desktop portal on Linux; the
   dialog runs on its own thread) or dropped on the window; else the scale chosen, two octaves
   hands together up and down, a note per beat, with its fingering on each note. "Close" by its name goes
@@ -572,6 +575,30 @@ top, so the notes fall straight onto the keys.
   scale views, count-in, hits, misses, wrong-key flash, waiting. Space sent with `wtype` does not
   reach the XWayland window, so keys and buttons need checking by hand (RELEASE.md).
 
+
+## The staff
+
+The notes view's other way to show a song (`staff::draw`), the start of reading music in
+onezan (ROADMAP.md, "Notation and sight reading").
+
+- **Staves**: the grand staff (right hand treble, left hand bass), or one staff when only one
+  hand plays. A brace, clefs and the key signature stay at the left; the notes move left past a
+  blue cursor a quarter of the way in, which is where the song's beat is now: the same clock as
+  the falling notes, so play along and wait work the same.
+- **Pitch only**: black noteheads without stems, placed across by their beat (spaced so the two
+  closest notes are 3.2 staff spaces apart). No note lengths, beams or rests yet. Bars are four
+  beats, drawn halfway between notes.
+- **Spelling**: each note is written with its letter (`Note::letter`: the scale's degree, or
+  from a file's key signature), so B# sits on B's place (`Pitch`). Key signature: the scale's,
+  or the file's first (none: C major). An accidental is written where a note differs from what
+  its place on its staff reads as by then (the signature, or an accidental earlier in the bar,
+  same staff and octave); a natural sign cancels (`staff::heads`).
+- **Seconds** in a chord: the upper note moves right. Ledger lines reach 0.4 space past the head.
+- **Fingers**: above the treble staff for the right hand, below the bass staff for the left.
+- **Colours**: the falling notes' dark background; a note turns green when played on time, red
+  when missed.
+- Sizes from Bravura's metadata (engraving defaults), the staff space fitted to the area's
+  height (5 to 16 points).
 ## Saved between starts
 
 Everything is best effort: what is missing, damaged or no longer works gives way to the

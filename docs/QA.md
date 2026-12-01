@@ -9,6 +9,19 @@ still has to be done for 0.3.0, even for checks done here.
 
 ## Owed
 
+### The staff (branch `polish-0.3`, 2026-12-01)
+
+Seen in screenshots on Linux (D major hands together 2 octaves; A melodic minor right hand),
+not yet played through.
+
+| Check | Linux | Windows |
+|---|---|---|
+| Staff in the notes view: the scale on the grand staff, clefs and key signature at the left, the notes moving past the cursor while playing along and with "Wait for me" | | |
+| Played notes turn green, missed ones red; the results card at the end | | |
+| Melodic minor (sharps up, naturals down) and harmonic minor: the accidentals are right, once a bar | | |
+| A MIDI file with a key signature on the staff: its key, notes spelled by it | | |
+| Falling notes / Staff is remembered at the next start | | |
+
 ### Plugins that crash onezan (branch `polish-0.3`, 2026-11-27)
 
 Done in code, tested automatically, and from the command line on Linux and under Wine. Not yet

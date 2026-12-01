@@ -313,6 +313,8 @@ struct Notes {
     last_beat: Option<f64>,
     /// Playing along without hearing the metronome (it keeps the time, silently).
     silent: bool,
+    /// The song is shown on the staff, not as falling notes.
+    staff: bool,
 }
 
 /// A window of the app: its title, the app's id (the X11 class, which desktops match to
@@ -374,6 +376,7 @@ impl App {
             wait: settings.wait,
             play: settings.play_notes,
             silent: settings.notes_silent,
+            staff: settings.staff,
             ..Notes::default()
         };
         if let Some(path) = &settings.song {
@@ -496,6 +499,7 @@ impl App {
             wait: self.notes.wait,
             play_notes: self.notes.play,
             notes_silent: self.notes.silent,
+            staff: self.notes.staff,
             theme: theme_name(self.theme).map(str::to_owned),
             piano_volume: Some(self.piano_volume).filter(|v| (v - 1.0).abs() > f32::EPSILON),
             song: self.notes.song.as_ref().map(|(_, p)| p.clone()),
@@ -1610,10 +1614,34 @@ impl App {
             return;
         };
         let beat = run.map_or(-waterfall::COUNT_IN, Run::beat);
-        waterfall::draw(&painter, area, &spans, &song, run, beat, bpm, time);
+        if self.notes.staff {
+            // The key: the scale's, or the one the file gives (none: C major's).
+            let sig = match (&self.notes.song, self.preview) {
+                (Some((s, _)), _) => s.key.map_or(0, |k| k.sharps),
+                (None, Preview::Scale(s)) => s.key_signature(),
+                (None, Preview::Off) => 0,
+            };
+            let colours = crate::staff::Colours {
+                paper: waterfall::BACKGROUND,
+                ink: Color32::from_gray(225),
+                lines: Color32::from_gray(150),
+                cursor: Color32::from_rgb(96, 165, 250),
+                hit: Color32::from_rgb(74, 222, 128),
+                missed: Color32::from_rgb(239, 68, 68),
+            };
+            crate::staff::draw(&painter, area, &song, run, sig, beat, &colours);
+        } else {
+            waterfall::draw(&painter, area, &spans, &song, run, beat, bpm, time);
+        }
+        // Over the falling notes in the middle; above the staff, clear of the notes.
+        let at = if self.notes.staff {
+            egui::pos2(area.center().x, area.height().mul_add(0.15, area.top()))
+        } else {
+            area.center()
+        };
         let big = |text: String, size: f32| {
             painter.text(
-                area.center(),
+                at,
                 egui::Align2::CENTER_CENTER,
                 text,
                 egui::FontId::proportional(size),
@@ -1659,6 +1687,11 @@ impl App {
                 .button(if running { "■ Stop" } else { "▶ Start" })
                 .on_hover_text("Space")
                 .clicked();
+            ui.selectable_value(&mut self.notes.staff, false, "Falling notes")
+                .on_hover_text("The notes fall onto the keys");
+            ui.selectable_value(&mut self.notes.staff, true, "Staff")
+                .on_hover_text("The notes in music notation, moving past a line where you play");
+            ui.separator();
             let mut wait = self.notes.wait;
             if ui
                 .checkbox(&mut wait, "Wait for me")
@@ -1720,7 +1753,12 @@ impl App {
                 ui.label(RichText::new(note).color(Color32::from_rgb(239, 68, 68)));
             } else if self.notes.song.is_none() && self.notes.run.is_none() {
                 // Not once a run has a score to show at the row's end.
-                ui.label(RichText::new("or drop a MIDI file here. Until then, the chosen scale falls.").weak());
+                let until = if self.notes.staff {
+                    "or drop a MIDI file here. Until then, the chosen scale is shown."
+                } else {
+                    "or drop a MIDI file here. Until then, the chosen scale falls."
+                };
+                ui.label(RichText::new(until).weak());
             }
             if let Some(r) = &self.notes.run {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
