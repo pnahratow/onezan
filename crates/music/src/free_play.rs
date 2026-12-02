@@ -6,7 +6,7 @@
 //! the other: no rests and no other lengths yet.
 
 use crate::fingering::Hand;
-use crate::waterfall::{Note, Song};
+use crate::song::{Note, Song};
 
 /// Notes struck this close together are one chord on the staff.
 const CHORD_SECS: f64 = 0.08;
@@ -34,6 +34,7 @@ pub struct Take {
 
 impl Take {
     /// The clock, in beats.
+    #[must_use]
     pub const fn beat(&self) -> f64 {
         self.beat
     }
@@ -86,6 +87,7 @@ impl Take {
 
     /// The notes as played, the ones still down as long as they have been held so far: for
     /// the rising view at [`Take::beat`].
+    #[must_use]
     pub fn rising(&self) -> Song {
         let mut notes = self.played.clone();
         notes.extend(self.held.iter().map(|&(key, at)| note(key, at, self.beat - at)));
@@ -94,6 +96,7 @@ impl Take {
     }
 
     /// The notes as quarters, one beat each, on the grand staff.
+    #[must_use]
     pub fn staff(&self) -> Song {
         let notes = self
             .slots
@@ -109,11 +112,13 @@ impl Take {
     }
 
     /// Where the next quarter goes on the staff, for its cursor.
+    #[must_use]
     pub fn next_slot(&self) -> f64 {
         f64::from(u32::try_from(self.slots.len()).unwrap_or(u32::MAX))
     }
 
     /// Nothing played yet.
+    #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }

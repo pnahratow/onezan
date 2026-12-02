@@ -208,14 +208,13 @@ impl Editor {
 
 impl Drop for Editor {
     fn drop(&mut self) {
-        // SAFETY: valid view, main thread; `removed` while the parent window still exists (the
-        // caller's contract), then our frame is taken off before it goes.
-        unsafe {
-            if self.attached {
-                self.view.removed();
-            }
-            self.view.setFrame(std::ptr::null_mut());
+        if self.attached {
+            // SAFETY: valid view, main thread; `removed` while the parent window still exists
+            // (the caller's contract).
+            unsafe { self.view.removed() };
         }
+        // SAFETY: valid view, main thread; our frame is taken off before it goes.
+        unsafe { self.view.setFrame(std::ptr::null_mut()) };
         // After `removed`: what the view left registered is dropped.
         #[cfg(target_os = "linux")]
         self.frame.run_loop.close();

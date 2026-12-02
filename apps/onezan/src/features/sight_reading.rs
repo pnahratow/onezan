@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::practice::{self, Practice, Stage};
 use super::{Cx, Feature, Press, View};
 use crate::fit::Fit;
-use crate::reading::Session;
-use crate::waterfall::Run;
+use onezan_music::reading::Session;
+use onezan_music::song::Run;
 
 /// The strip below the staff: the lesson and its notes, in points.
 const READING_STRIP: f32 = 64.0;
@@ -27,7 +27,7 @@ pub struct SightReading {
     bpm: u32,
     /// The progress window: open or not, and the days read, as last read, and when.
     window: bool,
-    days: Vec<crate::reading::Day>,
+    days: Vec<onezan_music::reading::Day>,
     read: Option<Instant>,
     fit: Fit,
 }
@@ -79,7 +79,7 @@ impl Feature for SightReading {
         let history = cx.progress_path.map_or_else(Vec::new, crate::progress::readings);
         let now = crate::progress::now_ms();
         let seed = u64::try_from(now).unwrap_or(1) ^ 0x5EED;
-        let trainer = crate::reading::Trainer::new(&history, crate::progress::today_start_ms(), seed);
+        let trainer = onezan_music::reading::Trainer::new(&history, crate::progress::today_start_ms(), seed);
         self.session = Some(Box::new(Session::new(trainer, now)));
     }
 
@@ -201,7 +201,7 @@ impl SightReading {
 }
 /// While sight reading, below the music: the lesson, each of its notes with how strong it is
 /// (a bar filling up; green when secure), and how many notes were read.
-fn reading_strip(painter: &egui::Painter, strip: egui::Rect, session: &crate::reading::Session) {
+fn reading_strip(painter: &egui::Painter, strip: egui::Rect, session: &onezan_music::reading::Session) {
     let t = &session.trainer;
     let pal = crate::palette::of_painter(painter);
     let weak = pal.weak;

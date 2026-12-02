@@ -98,7 +98,10 @@ impl IParamValueQueueTrait for ParamQueue {
     }
     unsafe fn getPoint(&self, index: int32, offset: *mut int32, value: *mut ParamValue) -> tresult {
         // SAFETY: out-pointers from the plugin, or null (handled).
-        let (Some(o), Some(v)) = (unsafe { (offset.as_mut(), value.as_mut()) }) else {
+        let o = unsafe { offset.as_mut() };
+        // SAFETY: as `o`.
+        let v = unsafe { value.as_mut() };
+        let (Some(o), Some(v)) = (o, v) else {
             return kInvalidArgument;
         };
         match usize::try_from(index)

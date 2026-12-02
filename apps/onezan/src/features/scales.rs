@@ -11,10 +11,10 @@ use serde::{Deserialize, Serialize};
 
 use super::practice::{self, Practice, Stage};
 use super::{Cx, Feature, Press, View};
-use crate::fingering::{Exercise, Hands, Preview, Scale};
 use crate::fit::Fit;
 use crate::progress::Practice as History;
-use crate::waterfall::{self, Run, Song};
+use onezan_music::fingering::{Exercise, Hands, Preview, Scale};
+use onezan_music::song::{self, Run, Song};
 
 /// How often the scales window reads the practice history again.
 const PRACTICE_REFRESH: Duration = Duration::from_secs(3);
@@ -63,7 +63,7 @@ impl Default for Scales {
             fit: Fit::default(),
             practice: Practice::default(),
             view: View::Falling,
-            bpm: crate::ladder::START.bpm,
+            bpm: onezan_music::ladder::START.bpm,
         }
     }
 }
@@ -242,8 +242,8 @@ impl Scales {
             return;
         }
         self.practice.stop(cx);
-        self.exercise.per_beat = crate::ladder::START.per_beat;
-        self.bpm = crate::ladder::START.bpm;
+        self.exercise.per_beat = onezan_music::ladder::START.per_beat;
+        self.bpm = onezan_music::ladder::START.bpm;
         cx.set_bpm(self.bpm);
     }
 
@@ -260,13 +260,13 @@ impl Scales {
             return;
         };
         let e = run.evenness();
-        let clean = crate::ladder::clean(&e);
-        let speed = crate::ladder::Speed {
+        let clean = onezan_music::ladder::clean(&e);
+        let speed = onezan_music::ladder::Speed {
             bpm,
             per_beat: exercise.per_beat,
         };
-        let next = crate::ladder::after(&e, speed);
-        run.verdict = Some(crate::ladder::verdict(clean, speed, next));
+        let next = onezan_music::ladder::after(&e, speed);
+        run.verdict = Some(onezan_music::ladder::verdict(clean, speed, next));
         if let Some(r) = cx.recorder {
             r.record_run(crate::progress::RunRecord {
                 scale: scale.name(),
@@ -286,7 +286,7 @@ impl Scales {
         cx.set_bpm(next.bpm);
         // Past the fastest click, more notes to a click. The finished run takes the new name.
         self.exercise.per_beat = next.per_beat;
-        run.song.name = waterfall::exercise_name(scale, self.exercise);
+        run.song.name = song::exercise_name(scale, self.exercise);
         // The mode is the same: no new start of the ladder.
         self.last_mode = Some((self.preview, self.exercise.hands, self.exercise.octaves()));
     }
@@ -475,7 +475,7 @@ fn scale_list(
                     } else {
                         format!("{} octaves", exercise.octaves())
                     },
-                    crate::ladder::CLEAN_SPREAD_MS
+                    onezan_music::ladder::CLEAN_SPREAD_MS
                 ));
                 ui.end_row();
                 for (title, list, is_fav) in [("Favorites", starred, true), ("All scales", rest, false)] {
@@ -506,7 +506,7 @@ fn scale_list(
                         );
                         ui.label(clean.get(&name).map_or_else(
                             || "–".to_owned(),
-                            |&(bpm, per_beat)| crate::ladder::Speed { bpm, per_beat }.short(),
+                            |&(bpm, per_beat)| onezan_music::ladder::Speed { bpm, per_beat }.short(),
                         ));
                         ui.end_row();
                     }

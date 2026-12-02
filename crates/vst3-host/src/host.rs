@@ -42,7 +42,10 @@ impl IHostApplicationTrait for HostApp {
         };
         *out = std::ptr::null_mut();
         // SAFETY: the plugin passes readable 16-byte TUIDs, or null (handled).
-        let (Some(cid), Some(iid)) = (unsafe { (cid.as_ref(), iid.as_ref()) }) else {
+        let cid = unsafe { cid.as_ref() };
+        // SAFETY: as `cid`.
+        let iid = unsafe { iid.as_ref() };
+        let (Some(cid), Some(iid)) = (cid, iid) else {
             return kInvalidArgument;
         };
         let (cid, iid) = (tuid_bytes(cid), tuid_bytes(iid));
@@ -156,9 +159,11 @@ impl IAttributeListTrait for HostAttributeList {
             return kInvalidArgument;
         }
         let mut s = Vec::new();
-        // SAFETY: the plugin passes a NUL-terminated UTF-16 string; bounded for safety.
+        // Bounded, in case the NUL never comes.
         for i in 0..(1 << 20) {
-            let c = unsafe { *string.add(i) };
+            // SAFETY: the plugin passes a NUL-terminated UTF-16 string and the loop stops at its
+            // NUL, so every read is inside it.
+            let c = unsafe { string.wrapping_add(i).read() };
             s.push(c);
             if c == 0 {
                 break;
@@ -199,7 +204,10 @@ impl IAttributeListTrait for HostAttributeList {
     }
     unsafe fn getBinary(&self, id: AttrID, data: *mut *const c_void, size_in_bytes: *mut uint32) -> tresult {
         // SAFETY: out-pointers from the plugin, or null (handled).
-        let (Some(d), Some(n)) = (unsafe { (data.as_mut(), size_in_bytes.as_mut()) }) else {
+        let d = unsafe { data.as_mut() };
+        // SAFETY: as `d`.
+        let n = unsafe { size_in_bytes.as_mut() };
+        let (Some(d), Some(n)) = (d, n) else {
             return kInvalidArgument;
         };
         // The pointer stays valid while the list lives and the attribute is not overwritten,

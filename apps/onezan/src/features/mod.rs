@@ -30,11 +30,11 @@ use onezan_engine::Metronome;
 use onezan_vst3_host::MidiEvent;
 use serde::{Deserialize, Serialize};
 
-use crate::fingering::{Exercise, Preview};
 use crate::progress::Recorder;
 use crate::session::Session;
 use crate::settings::Settings;
-use crate::waterfall::Run;
+use onezan_music::fingering::{Exercise, Preview};
+use onezan_music::song::Run;
 pub use practice::Practice;
 
 /// The features in the purple button's menu, in its order.

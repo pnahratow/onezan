@@ -18,5 +18,8 @@ rustysynth.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { workspace = true, features = ["jack"] }
 
+[dev-dependencies]
+assert_no_alloc.workspace = true
+
 [lints]
 workspace = true

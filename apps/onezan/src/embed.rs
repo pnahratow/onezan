@@ -219,20 +219,25 @@ impl ChildWindow {
         let parent: windows_sys::Win32::Foundation::HWND =
             std::ptr::with_exposed_provenance_mut(usize::try_from(parent).map_err(|_| "not a window handle")?);
         let class: Vec<u16> = "onezan-plugin-editor\0".encode_utf16().collect();
-        // SAFETY: plain Win32 calls on the UI thread; `class` outlives them (a class registered
-        // twice fails harmlessly, the first one stays).
-        unsafe {
-            let instance = GetModuleHandleW(std::ptr::null());
-            let wc = WNDCLASSW {
-                lpfnWndProc: Some(DefWindowProcW),
-                hInstance: instance,
-                hbrBackground: GetStockObject(BLACK_BRUSH),
-                lpszClassName: class.as_ptr(),
-                // SAFETY: all-zero is valid for the remaining fields (no icon, cursor, menu).
-                ..std::mem::zeroed()
-            };
-            RegisterClassW(&raw const wc);
-            let hwnd = CreateWindowExW(
+        // SAFETY: a plain Win32 query; null asks for this program's own module.
+        let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
+        // SAFETY: a plain Win32 query for a stock object.
+        let brush = unsafe { GetStockObject(BLACK_BRUSH) };
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(DefWindowProcW),
+            hInstance: instance,
+            hbrBackground: brush,
+            lpszClassName: class.as_ptr(),
+            // SAFETY: all-zero is valid for the remaining fields (no icon, cursor, menu).
+            ..unsafe { std::mem::zeroed() }
+        };
+        // SAFETY: on the UI thread; `wc` and `class` outlive the call (a class registered twice
+        // fails harmlessly, the first one stays).
+        unsafe { RegisterClassW(&raw const wc) };
+        // SAFETY: on the UI thread; `class` is registered and outlives the call, `parent` is the
+        // app's own window.
+        let hwnd = unsafe {
+            CreateWindowExW(
                 0,
                 class.as_ptr(),
                 std::ptr::null(),
@@ -245,15 +250,15 @@ impl ChildWindow {
                 std::ptr::null_mut(),
                 instance,
                 std::ptr::null(),
-            );
-            if hwnd.is_null() {
-                return Err(format!(
-                    "cannot make a child window: {}",
-                    std::io::Error::last_os_error()
-                ));
-            }
-            Ok(Self { hwnd })
+            )
+        };
+        if hwnd.is_null() {
+            return Err(format!(
+                "cannot make a child window: {}",
+                std::io::Error::last_os_error()
+            ));
         }
+        Ok(Self { hwnd })
     }
 
     /// The window as the editor's parent: its `HWND`.

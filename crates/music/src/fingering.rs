@@ -29,6 +29,7 @@ pub enum Kind {
 impl Kind {
     pub const ALL: [Self; 4] = [Self::Major, Self::NaturalMinor, Self::HarmonicMinor, Self::MelodicMinor];
 
+    #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Major => "major",
@@ -89,12 +90,14 @@ impl Scale {
     }
 
     /// For example "Db major" or "F# harmonic minor": the usual spelling of each key.
+    #[must_use]
     pub fn name(self) -> String {
         format!("{} {}", self.root_name(), self.kind.name())
     }
 
     /// The letter (0 = C) `key` is written with in this scale: each degree has its own letter
     /// (F# major's seventh is E#, not F). A key outside the scale: as out of context.
+    #[must_use]
     pub fn letter(self, key: u8) -> u8 {
         let root_letter = crate::chords::LETTERS
             .iter()
@@ -124,6 +127,7 @@ impl Scale {
     /// The key signature: the number of sharps (positive) or flats (negative). Every minor
     /// scale is written with the natural minor's signature; harmonic and melodic minor raise
     /// their sixth and seventh with accidentals in the music, not in the signature.
+    #[must_use]
     pub fn key_signature(self) -> i8 {
         // Steps round the circle of fifths from C: F -1, G 1, ...; a sharp adds 7, a flat takes 7.
         let mut chars = self.root_name().chars();
@@ -149,6 +153,7 @@ impl Scale {
     /// Where each hand starts for two octaves hands together, as (left, right) MIDI keys: the
     /// right hand on the root nearest middle C, the left hand two octaves lower, so the hands
     /// meet on that root (C major: left hand C2 to C4, right hand C4 to C6).
+    #[must_use]
     pub const fn hand_roots(self) -> (u8, u8) {
         let root = self.root % 12;
         let right = if root <= 6 { 60_u8 } else { 48 }.saturating_add(root);
@@ -156,6 +161,7 @@ impl Scale {
     }
 
     /// Its I chord's name: "C major", "F# minor".
+    #[must_use]
     pub fn tonic_chord_name(self) -> String {
         let quality = if self.kind == Kind::Major { "major" } else { "minor" };
         format!("{} {quality}", self.root_name())
@@ -163,6 +169,7 @@ impl Scale {
 
     /// Whether `keys` (MIDI keys) are the scale's I chord: its root, third and fifth, in any
     /// octave and inversion, each at least once and nothing else.
+    #[must_use]
     pub fn is_tonic_chord(self, keys: &[u8]) -> bool {
         let third = if self.kind == Kind::Major { 4 } else { 3 };
         let chord = [0, third, 7].map(|step: u8| self.root.wrapping_add(step) % 12);
@@ -175,6 +182,7 @@ impl Scale {
     }
 
     /// Whether the pitch class of `key` is in the scale (going up).
+    #[must_use]
     pub fn contains(self, key: u8) -> bool {
         let step = (key % 12).wrapping_add(12).wrapping_sub(self.root % 12) % 12;
         self.kind.steps().contains(&step)
@@ -183,6 +191,7 @@ impl Scale {
     /// The notes of `hand` playing the scale in `dir` over `octaves` from the root at `root_key`
     /// (a MIDI key), as (key, finger), lowest key first whichever the direction. Notes above
     /// key 127 are left out.
+    #[must_use]
     pub fn notes(self, hand: Hand, root_key: u8, octaves: u8, dir: Direction) -> Vec<(u8, u8)> {
         let kind = self.kind.played(dir);
         let steps = kind.steps();
@@ -353,6 +362,7 @@ pub enum Hands {
 impl Hands {
     pub const ALL: [Self; 4] = [Self::Together, Self::Right, Self::Left, Self::Contrary];
 
+    #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Together => "hands together",
@@ -362,6 +372,7 @@ impl Hands {
         }
     }
 
+    #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|h| h.name() == name)
     }
@@ -404,11 +415,13 @@ impl Exercise {
     pub const MAX_OCTAVES: u8 = 4;
 
     /// Its name in the practice history: `hands/octaves`, e.g. "contrary motion/2".
+    #[must_use]
     pub fn id(self) -> String {
         format!("{}/{}", self.hands.name(), self.octaves())
     }
 
     /// The octaves played: 1 to [`Self::MAX_OCTAVES`], at most 2 in contrary motion.
+    #[must_use]
     pub fn octaves(self) -> u8 {
         let max = if self.hands == Hands::Contrary {
             2
@@ -421,6 +434,7 @@ impl Exercise {
     /// Each hand's part, placed around middle C: the right hand from the root nearest middle C
     /// (the left hand an octave below it, or ending on it alone); contrary motion from that root
     /// in both hands. Moved by whole octaves to stay on an 88-key piano.
+    #[must_use]
     pub fn parts(self, s: Scale) -> Vec<Part> {
         let n = self.octaves();
         let span = n.saturating_mul(12);
@@ -452,6 +466,7 @@ impl Exercise {
 
     /// Each part's notes in the order played, as (hand, key, finger): from its starting root
     /// `first` way over the octaves and back, the turning note once.
+    #[must_use]
     pub fn lines(self, s: Scale) -> Vec<(Hand, Vec<(u8, u8)>)> {
         let n = self.octaves();
         self.parts(s)
@@ -486,10 +501,12 @@ impl Preview {
     }
 
     /// The preview called `name` (as [`Self::name`] gives it), if there is one.
+    #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::all().find(|p| p.name() == name)
     }
 
+    #[must_use]
     pub fn name(self) -> String {
         match self {
             Self::Off => "none".to_owned(),
@@ -499,6 +516,7 @@ impl Preview {
 
     /// What the keyboard shows for `exercise`: each hand's fingering going out from its start
     /// (up, or down for the left hand in contrary motion).
+    #[must_use]
     pub fn shown(self, exercise: Exercise) -> Shown {
         let mut shown = Shown {
             left: [None; 128],
@@ -532,6 +550,7 @@ pub struct Shown {
 
 impl Shown {
     /// The finger of each hand on `key`: (left, right).
+    #[must_use]
     pub fn fingers(&self, key: u8) -> (Option<u8>, Option<u8>) {
         let i = usize::from(key);
         (
@@ -541,6 +560,7 @@ impl Shown {
     }
 
     /// Whether `key` belongs to the scale shown.
+    #[must_use]
     pub fn in_scale(&self, key: u8) -> bool {
         self.scale.is_some_and(|s| s.contains(key))
     }
@@ -852,10 +872,7 @@ mod tests {
                         assert_eq!(notes.len(), usize::from(octaves) * 7 + 1, "{what}");
                         for &(key, f) in &notes {
                             assert!((1..=5).contains(&f), "{what}");
-                            assert!(
-                                !(f == 1 && crate::keyboard::is_black(key)),
-                                "{what}: thumb on a black key"
-                            );
+                            assert!(!(f == 1 && crate::is_black(key)), "{what}: thumb on a black key");
                         }
                         for w in notes.windows(2) {
                             let ((_, a), (_, b)) = (w[0], w[1]);

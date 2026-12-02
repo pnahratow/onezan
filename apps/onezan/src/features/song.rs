@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use super::practice::{self, Practice, Stage};
 use super::{Cx, Feature, Press, View};
-use crate::fingering::{Exercise, Preview};
-use crate::waterfall::{Run, Song};
+use onezan_music::fingering::{Exercise, Preview};
+use onezan_music::song::{Run, Song};
 
 #[derive(Default)]
 pub struct SongFeature {

@@ -1,9 +1,11 @@
 //! The sight-reading progress window's contents: where the player is, how each note stands
 //! against the rules that decide what comes next, the way through the lessons, and the days
-//! read ([`crate::reading::Report`]).
+//! read ([`onezan_music::reading::Report`]).
 
-use crate::reading::{BOX_MINUTES, CURRENT_SHARE, Day, ItemRow, RECENT, Report, SECURE_MIN, SECURE_RIGHT, SECURE_SECS};
 use egui::{Color32, RichText, Ui};
+use onezan_music::reading::{
+    BOX_MINUTES, CURRENT_SHARE, Day, ItemRow, RECENT, Report, SECURE_MIN, SECURE_RIGHT, SECURE_SECS,
+};
 
 /// The theme's colours ([`crate::palette`]): a rule met, short of, and the bars.
 fn good(ui: &Ui) -> Color32 {

@@ -1,6 +1,8 @@
-//! The sight-reading trainer: it decides what to read next, so the player never has to plan
-//! the order of learning and can trust that practising makes progress (the one idea taken from
-//! keybr.com; ROADMAP.md, "Notation and sight reading"; docs/research/sight-reading.md).
+//! The sight-reading trainer.
+//!
+//! It decides what to read next, so the player never has to plan the order of learning and can
+//! trust that practising makes progress (the one idea taken from keybr.com; ROADMAP.md,
+//! "Notation and sight reading"; docs/research/sight-reading.md).
 //!
 //! - **Items** are what is tracked: a note on its staff, written the way the key writes it
 //!   ([`Item`]: "treble F#4 key" is F#4 read from the key signature, a different thing to read
@@ -19,8 +21,8 @@
 //! starts ([`Trainer::new`]), so a better rule later also applies to the past.
 
 use crate::fingering::Hand;
-use crate::staff::Clef;
-use crate::waterfall::{Note, Song};
+use crate::notation::Clef;
+use crate::song::{Note, Song};
 use std::collections::{HashMap, VecDeque};
 
 /// An item is secure when, over its last attempts (at least [`SECURE_MIN`], up to
@@ -268,6 +270,7 @@ pub struct Unlock {
 
 /// Every step through [`LESSONS`] in order: a lesson's first notes together, then one note at
 /// a time, then each larger move.
+#[must_use]
 pub fn unlocks() -> Vec<Unlock> {
     let mut out = Vec::new();
     for (lesson, l) in LESSONS.iter().enumerate() {
@@ -306,6 +309,7 @@ const LETTERS: [&str; 7] = ["C", "D", "E", "F", "G", "A", "B"];
 
 impl Item {
     /// Its id in the history: "treble C4", "treble F#4 key", "treble G#4 sign".
+    #[must_use]
     pub fn id(self) -> String {
         let clef = match self.clef {
             Clef::Treble => "treble",
@@ -320,6 +324,7 @@ impl Item {
     }
 
     /// Its name: "F#4", "Bb3".
+    #[must_use]
     pub fn name(self) -> String {
         let letter = LETTERS.get(self.letter()).copied().unwrap_or("?");
         let sign = match self.alter {
@@ -337,6 +342,7 @@ impl Item {
     }
 
     /// The MIDI key.
+    #[must_use]
     pub fn key(self) -> u8 {
         let natural = NATURAL_PC.get(self.letter()).copied().unwrap_or(0);
         let octave = self.diatonic.div_euclid(7).wrapping_add(1);
@@ -457,6 +463,7 @@ fn ratio(a: usize, b: usize) -> f64 {
 pub struct Rng(u64);
 
 impl Rng {
+    #[must_use]
     pub const fn new(seed: u64) -> Self {
         Self(seed)
     }
@@ -531,6 +538,7 @@ pub struct Trainer {
 impl Trainer {
     /// The trainer after the history `attempts` (in the order played), with `today_from` the
     /// start of today (ms since 1970).
+    #[must_use]
     pub fn new(attempts: &[Attempt], today_from: i64, seed: u64) -> Self {
         let mut t = Self {
             stats: HashMap::new(),
@@ -553,6 +561,7 @@ impl Trainer {
     }
 
     /// The step the player is at.
+    #[must_use]
     pub fn unlock(&self) -> Unlock {
         self.unlocks.get(self.level).copied().unwrap_or(Unlock {
             lesson: 0,
@@ -561,6 +570,7 @@ impl Trainer {
         })
     }
 
+    #[must_use]
     pub fn lesson(&self) -> &'static Lesson {
         LESSONS.get(self.unlock().lesson).unwrap_or(&LESSONS[0])
     }
@@ -577,6 +587,7 @@ impl Trainer {
 
     /// The items of the step the player is at, with how strong each is (0 to 1) and whether it
     /// is secure.
+    #[must_use]
     pub fn current_items(&self) -> Vec<(Item, f64, bool)> {
         let u = self.unlock();
         Self::items(self.lesson(), u.notes)
@@ -628,6 +639,7 @@ impl Trainer {
     }
 
     /// Where the player is and why, for the progress window, at `now_ms`.
+    #[must_use]
     pub fn report(&self, now_ms: i64) -> Report {
         let u = self.unlock();
         let current = Self::items(self.lesson(), u.notes);
@@ -939,7 +951,7 @@ fn item(lesson: &Lesson, diatonic: i32, alter: i8) -> Item {
         clef,
         diatonic,
         alter,
-        from_key: alter != 0 && crate::staff::signature_alter(letter, lesson.sig) == alter,
+        from_key: alter != 0 && crate::notation::signature_alter(letter, lesson.sig) == alter,
     }
 }
 
@@ -1084,8 +1096,8 @@ pub struct Judged {
 
 impl Judged {
     /// Note `n` of `run`; `timed`: whether its time to the first key counts.
-    fn of(run: &crate::waterfall::Run, n: usize, timed: bool) -> Self {
-        let hit = run.status(n) == crate::waterfall::Status::Hit;
+    fn of(run: &crate::song::Run, n: usize, timed: bool) -> Self {
+        let hit = run.status(n) == crate::song::Status::Hit;
         if !run.wait {
             let ms = run.hits.iter().find(|h| h.note == n).and_then(|h| h.offset_ms);
             return Self {
@@ -1111,6 +1123,7 @@ impl Judged {
 
 /// The attempts of `phrase` from how its notes went (`judged`, in order; notes past its end
 /// are left out).
+#[must_use]
 pub fn attempts_of(phrase: &Phrase, judged: &[Judged], paced: bool, t_ms: i64) -> Vec<Attempt> {
     phrase
         .items
@@ -1129,6 +1142,7 @@ pub fn attempts_of(phrase: &Phrase, judged: &[Judged], paced: bool, t_ms: i64) -
 }
 
 /// A song of phrases: each starts a line on the staff, in its key.
+#[must_use]
 pub fn song_of(phrases: &[Phrase]) -> Song {
     let mut notes = Vec::new();
     let mut breaks = Vec::new();
@@ -1178,6 +1192,7 @@ pub struct Session {
 
 impl Session {
     /// A session with the first two phrases ready.
+    #[must_use]
     pub fn new(mut trainer: Trainer, now_ms: i64) -> Self {
         Self {
             phrases: first_phrases(&mut trainer, now_ms),
@@ -1192,13 +1207,14 @@ impl Session {
     }
 
     /// The song of the phrases ready: what the page shows.
+    #[must_use]
     pub fn song(&self) -> Song {
         song_of(&self.phrases)
     }
 
     /// A run through the phrases ready; waiting, it starts at the first note at once. A run
     /// after one stopped part-way starts on two new phrases (the judged ones are done with).
-    pub fn run(&mut self, wait: bool, now_ms: i64) -> crate::waterfall::Run {
+    pub fn run(&mut self, wait: bool, now_ms: i64) -> crate::song::Run {
         if self.judged > 0 {
             self.phrases = first_phrases(&mut self.trainer, now_ms);
             self.judged = 0;
@@ -1206,7 +1222,7 @@ impl Session {
         self.fresh = true;
         self.presses = 0;
         self.idle = false;
-        let mut run = crate::waterfall::Run::new(self.song(), wait);
+        let mut run = crate::song::Run::new(self.song(), wait);
         run.start_now();
         run
     }
@@ -1214,7 +1230,7 @@ impl Session {
     /// After the keys of a frame (at `now_ms`): judges the phrases played through, adds the
     /// next phrase once the one before it is being read, and drops finished phrases (two at a
     /// time, so the page's lines keep their places). Returns the attempts to record.
-    pub fn step(&mut self, run: &mut crate::waterfall::Run, now_ms: i64) -> Vec<Attempt> {
+    pub fn step(&mut self, run: &mut crate::song::Run, now_ms: i64) -> Vec<Attempt> {
         let next = run.next_note().unwrap_or(run.song.notes.len());
         let mut out = Vec::new();
         while self.judged < self.phrases.len() && next >= self.judged.saturating_add(1).saturating_mul(PHRASE) {

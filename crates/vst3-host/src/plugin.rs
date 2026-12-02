@@ -141,10 +141,9 @@ impl Plugin {
                 )
             {
                 // SAFETY: both points live as long as the Plugin; disconnected in Drop.
-                unsafe {
-                    a.connect(b.as_ptr());
-                    b.connect(a.as_ptr());
-                }
+                unsafe { a.connect(b.as_ptr()) };
+                // SAFETY: as above.
+                unsafe { b.connect(a.as_ptr()) };
                 plugin.connections = Some((a, b));
             }
             if let Some(h) = plugin.host.as_com_ref::<IComponentHandler>() {
@@ -451,10 +450,9 @@ impl Drop for Plugin {
         self.stop();
         if let Some((a, b)) = self.connections.take() {
             // SAFETY: connected in `load`; disconnect before terminating either side.
-            unsafe {
-                a.disconnect(b.as_ptr());
-                b.disconnect(a.as_ptr());
-            }
+            unsafe { a.disconnect(b.as_ptr()) };
+            // SAFETY: as above.
+            unsafe { b.disconnect(a.as_ptr()) };
         }
         if let Some(c) = self.controller.take() {
             // SAFETY: valid controller; detach our handler before it goes.
@@ -579,13 +577,13 @@ pub struct Processor {
     _token: Arc<()>,
 }
 
-// SAFETY: the processor is used by one thread at a time (moved to the audio thread); VST3
-// requires `process` and `setProcessing` to be callable from the audio thread. The bus pointer
-// tables only point into buffers this struct owns.
 #[expect(
     clippy::non_send_fields_in_send_ty,
     reason = "COM pointers and bus pointer tables; see the SAFETY note"
 )]
+// SAFETY: the processor is used by one thread at a time (moved to the audio thread); VST3
+// requires `process` and `setProcessing` to be callable from the audio thread. The bus pointer
+// tables only point into buffers this struct owns.
 unsafe impl Send for Processor {}
 
 /// MIDI controller → parameter id, `[channel][controller]`, 16 channels.

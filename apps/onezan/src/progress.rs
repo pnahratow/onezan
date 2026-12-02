@@ -33,7 +33,7 @@ enum Msg {
     },
     Scale(Option<String>),
     Run(i64, RunRecord),
-    Reading(Vec<crate::reading::Attempt>),
+    Reading(Vec<onezan_music::reading::Attempt>),
     /// Write what is left and end.
     Stop,
 }
@@ -85,7 +85,7 @@ impl Recorder {
     }
 
     /// Records the sight-reading trainer's attempts at a phrase.
-    pub fn record_reading(&self, attempts: Vec<crate::reading::Attempt>) {
+    pub fn record_reading(&self, attempts: Vec<onezan_music::reading::Attempt>) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(Msg::Reading(attempts));
         }
@@ -291,7 +291,7 @@ fn write_run(conn: &Connection, t_ms: i64, r: &RunRecord) -> rusqlite::Result<()
     Ok(())
 }
 
-fn write_readings(conn: &Connection, attempts: &[crate::reading::Attempt]) -> rusqlite::Result<()> {
+fn write_readings(conn: &Connection, attempts: &[onezan_music::reading::Attempt]) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
     {
         let mut stmt = tx.prepare_cached(
@@ -307,8 +307,8 @@ fn write_readings(conn: &Connection, attempts: &[crate::reading::Attempt]) -> ru
 
 /// The sight-reading trainer's attempts in the history at `path`, in the order played. Empty
 /// when there are none.
-pub fn readings(path: &Path) -> Vec<crate::reading::Attempt> {
-    let read = || -> rusqlite::Result<Vec<crate::reading::Attempt>> {
+pub fn readings(path: &Path) -> Vec<onezan_music::reading::Attempt> {
+    let read = || -> rusqlite::Result<Vec<onezan_music::reading::Attempt>> {
         let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let has: bool = conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'readings')",
@@ -321,7 +321,7 @@ pub fn readings(path: &Path) -> Vec<crate::reading::Attempt> {
         let mut stmt = conn
             .prepare("SELECT t_ms, item, phrase, paced, correct, ms, wrong_key FROM readings ORDER BY phrase, rowid")?;
         let rows = stmt.query_map([], |r| {
-            Ok(crate::reading::Attempt {
+            Ok(onezan_music::reading::Attempt {
                 t_ms: r.get(0)?,
                 item: r.get(1)?,
                 phrase: r.get(2)?,
@@ -344,8 +344,8 @@ pub fn readings(path: &Path) -> Vec<crate::reading::Attempt> {
 
 /// The sight-reading trainer's notes in the history at `path`, a day each (local dates), newest
 /// first. Empty when there are none.
-pub fn reading_days(path: &Path) -> Vec<crate::reading::Day> {
-    let read = || -> rusqlite::Result<Vec<crate::reading::DayNote>> {
+pub fn reading_days(path: &Path) -> Vec<onezan_music::reading::Day> {
+    let read = || -> rusqlite::Result<Vec<onezan_music::reading::DayNote>> {
         let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let has: bool = conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'readings')",
@@ -358,7 +358,7 @@ pub fn reading_days(path: &Path) -> Vec<crate::reading::Day> {
         let mut stmt =
             conn.prepare("SELECT date(t_ms / 1000, 'unixepoch', 'localtime'), paced, correct, ms FROM readings")?;
         let rows = stmt.query_map([], |r| {
-            Ok(crate::reading::DayNote {
+            Ok(onezan_music::reading::DayNote {
                 date: r.get(0)?,
                 paced: r.get(1)?,
                 correct: r.get(2)?,
@@ -374,7 +374,7 @@ pub fn reading_days(path: &Path) -> Vec<crate::reading::Day> {
         log::warn!("practice history: cannot read sight reading in {}: {e}", path.display());
         Vec::new()
     });
-    crate::reading::days(notes)
+    onezan_music::reading::days(notes)
 }
 
 /// The fastest each scale was played clean in `exercise` (its id), by scale name: (clicks a
@@ -515,7 +515,7 @@ mod tests {
         let path = temp("reading");
         assert_eq!(readings(&path), Vec::new());
         let rec = Recorder::start(&path).unwrap();
-        let a = |phrase, item: &str, correct| crate::reading::Attempt {
+        let a = |phrase, item: &str, correct| onezan_music::reading::Attempt {
             t_ms: 1_000,
             item: item.to_owned(),
             phrase,

@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use super::practice;
 use super::{Cx, Feature, Press, View};
-use crate::free_play::Take;
 use crate::waterfall;
+use onezan_music::free_play::Take;
 
 #[derive(Default)]
 pub struct FreePlay {

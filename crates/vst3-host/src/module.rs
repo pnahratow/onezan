@@ -28,6 +28,7 @@ pub struct Module {
 // SAFETY: the factory is only used from the main (control) thread; the struct is shared through
 // the module cache, which needs `Send + Sync` for its `Mutex`.
 unsafe impl Send for Module {}
+// SAFETY: as for `Send`.
 unsafe impl Sync for Module {}
 
 /// Modules are loaded once and never unloaded: plugins commonly misbehave when their library is
@@ -196,9 +197,8 @@ fn open_library(binary: &Path) -> std::result::Result<libloading::Library, Strin
         // SAFETY: `raw` is the handle just taken out of `lib`.
         let lib = unsafe { Library::from_raw(raw) };
         // SAFETY: called once, with the module's own `dlopen` handle, as the spec requires.
-        if let Some(f) = entry
-            && !unsafe { f(raw) }
-        {
+        let entered = entry.is_none_or(|f| unsafe { f(raw) });
+        if !entered {
             return Err("ModuleEntry failed".into());
         }
         Ok(lib.into())
@@ -209,9 +209,10 @@ fn open_library(binary: &Path) -> std::result::Result<libloading::Library, Strin
         // SAFETY: loading a library runs its initialisers; inherent to hosting plugins.
         let lib = unsafe { libloading::Library::new(binary) }.map_err(|e| e.to_string())?;
         // SAFETY: `InitDll` is the VST3-mandated Windows entry with this signature.
-        if let Ok(f) = unsafe { lib.get::<InitDll>(b"InitDll\0") }
-            && !unsafe { f() }
-        {
+        let init = unsafe { lib.get::<InitDll>(b"InitDll\0") }.ok().map(|s| *s);
+        // SAFETY: called once, after loading and before anything else, as the spec requires.
+        let entered = init.is_none_or(|f| unsafe { f() });
+        if !entered {
             return Err("InitDll failed".into());
         }
         Ok(lib)

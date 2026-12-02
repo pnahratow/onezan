@@ -19,6 +19,7 @@
 //! The keys can be played with the mouse: [`show`] says which key the pointer holds down.
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use onezan_music::is_black;
 use std::ops::RangeInclusive;
 
 /// The keys shown by default: 49 keys, C2 to C6 (four octaves). That is the most common small
@@ -52,12 +53,6 @@ const BLACK_PRESSED: Color32 = Color32::from_rgb(36, 52, 84);
 const BLACK_METER: Color32 = Color32::from_rgb(96, 165, 250);
 const EDGE: Color32 = Color32::from_rgb(70, 70, 76);
 const LABEL: Color32 = Color32::from_rgb(130, 130, 136);
-
-/// Whether `key` (a MIDI note number) is a black key.
-#[must_use]
-pub const fn is_black(key: u8) -> bool {
-    matches!(key % 12, 1 | 3 | 6 | 8 | 10)
-}
 
 /// The name of a C key, "C4" for middle C (60).
 fn octave_name(key: u8) -> String {

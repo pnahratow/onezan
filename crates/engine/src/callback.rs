@@ -346,6 +346,59 @@ mod tests {
         );
     }
 
+    /// Counts events and fills the output: allocates nothing itself.
+    struct Counter(usize);
+
+    impl Render for Counter {
+        fn process(&mut self, events: &[(usize, MidiEvent)], left: &mut [f32], right: &mut [f32]) {
+            self.0 += events.len();
+            left.fill(0.5);
+            right.fill(-0.25);
+        }
+    }
+
+    #[test]
+    fn the_callback_allocates_nothing() {
+        // Exact timing, a flood of events from several sources, the metronome on, mono to
+        // multichannel and a callback big enough to be split: every path through `run`.
+        for channels in [1, 2, 4] {
+            let (mut queues, inputs): (Vec<_>, Vec<_>) = (0..3).map(|_| midi_queue()).unzip();
+            let metronome = Arc::new(Metronome::default());
+            metronome.set_on(true);
+            let mut cb = Callback::new(
+                Counter(0),
+                inputs,
+                channels,
+                48_000,
+                Arc::new(SharedTiming::new(MidiTiming::Exact)),
+                Report {
+                    block: Arc::default(),
+                    delay_us: Arc::default(),
+                },
+                metronome,
+            );
+            let mut small = vec![0.0; 256 * channels];
+            let mut big = vec![0.0; (MAX_CALLBACK_FRAMES + 1808) * channels];
+            let before = assert_no_alloc::violation_count();
+            for round in 0..8 {
+                for q in &mut queues {
+                    for k in 0..QUEUE_CAP {
+                        let _ = q.push(TimedEvent::now(note(u8::try_from(k % 128).unwrap())));
+                    }
+                }
+                let out = if round % 2 == 0 { &mut small } else { &mut big };
+                let delay = (round % 3 == 0).then_some(Duration::from_millis(5));
+                assert_no_alloc::assert_no_alloc(|| cb.run(out, delay));
+            }
+            let allocations = assert_no_alloc::violation_count() - before;
+            assert_eq!(
+                allocations, 0,
+                "{channels} channels: the callback allocated or freed memory"
+            );
+            assert!(cb.voice.0 > 0, "no events reached the voice");
+        }
+    }
+
     #[test]
     fn the_block_size_is_reported_once_settled() {
         let mut s = setup(MidiTiming::Immediate, 2, 1);

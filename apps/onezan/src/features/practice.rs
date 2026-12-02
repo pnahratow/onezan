@@ -7,7 +7,8 @@ use std::borrow::Cow;
 use egui::{Color32, RichText};
 
 use super::{Cx, Press, View, note_off, note_on};
-use crate::waterfall::{self, Run, Song};
+use crate::waterfall;
+use onezan_music::song::{self, Run, Song};
 
 /// The strip above the staff for what to do (start, the count-in), in points.
 pub const STAFF_STRIP: f32 = 44.0;
@@ -212,7 +213,7 @@ pub fn draw(
 ) -> egui::Rect {
     let run = practice.run.as_ref();
     let song = run.map_or_else(|| stage.song.as_ref(), |r| &r.song);
-    let beat = run.map_or(-waterfall::COUNT_IN, Run::beat);
+    let beat = run.map_or(-song::COUNT_IN, Run::beat);
     let staff = stage.view == View::Staff;
     let strip = if staff {
         page(painter, area, song, run, stage.sig, beat, stage.bottom)
@@ -326,11 +327,11 @@ pub fn page(
     egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - bottom), area.max)
 }
 /// A grade's colour in the palette `pal`.
-const fn grade_colour(pal: &crate::palette::Palette, g: waterfall::Grade) -> Color32 {
+const fn grade_colour(pal: &crate::palette::Palette, g: song::Grade) -> Color32 {
     match g {
-        waterfall::Grade::Good => pal.good,
-        waterfall::Grade::Fair => pal.fair,
-        waterfall::Grade::Poor => pal.bad,
+        song::Grade::Good => pal.good,
+        song::Grade::Fair => pal.fair,
+        song::Grade::Poor => pal.bad,
     }
 }
 
@@ -363,8 +364,8 @@ fn results_card(painter: &egui::Painter, area: egui::Rect, run: &Run, again: &st
     let mut y = card.top() + 32.0;
     // Stars: as many lit as earned, of five (playing along; waiting has no timing to rate).
     if !run.wait {
-        let earned = crate::ladder::stars(&e);
-        let max = crate::ladder::MAX_STARS;
+        let earned = onezan_music::ladder::stars(&e);
+        let max = onezan_music::ladder::MAX_STARS;
         for i in 0..max {
             let x = (f32::from(i) - f32::from(max - 1) / 2.0).mul_add(36.0, card.center().x);
             let (star, colour) = if i < earned {
@@ -410,7 +411,7 @@ fn results_card(painter: &egui::Painter, area: egui::Rect, run: &Run, again: &st
 /// One gauge of [`results_card`] at height `y` between `left` and `right`: its label, a track
 /// with its good / fair / poor zones and a marker at the value, and the value in its grade's
 /// colour.
-fn gauge_row(painter: &egui::Painter, g: &waterfall::Gauge, y: f32, (left, right): (f32, f32)) {
+fn gauge_row(painter: &egui::Painter, g: &song::Gauge, y: f32, (left, right): (f32, f32)) {
     let track = egui::Rangef::new(left + 150.0, right - 110.0);
     let pal = crate::palette::of_painter(painter);
     painter.text(

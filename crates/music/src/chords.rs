@@ -241,9 +241,11 @@ fn root_spelling(pc: u8, minorish: bool) -> (u8, String) {
     (letter, spell(letter, pc))
 }
 
-/// The letter (0 = C) a note is written with out of context: by the key signature's sharps
-/// (positive) or flats (negative), or with none known the major key spellings (Db, Eb, F#, Ab,
-/// Bb), as [`default_name`] gives them.
+/// The letter (0 = C) a note is written with out of context.
+///
+/// By the key signature's sharps (positive) or flats (negative), or with none known the major
+/// key spellings (Db, Eb, F#, Ab, Bb), as [`default_name`] gives them.
+#[must_use]
 pub fn letter_of(pc: u8, signature: Option<i8>) -> u8 {
     const SHARPS: [u8; 12] = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6];
     const FLATS: [u8; 12] = [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6];
@@ -256,6 +258,7 @@ pub fn letter_of(pc: u8, signature: Option<i8>) -> u8 {
 
 /// `pc` written with `letter` and the accidentals it needs ("Fb", "G##"); a name without them
 /// when it would need more than two.
+#[must_use]
 pub fn spell(letter: u8, pc: u8) -> String {
     let natural = NATURAL.get(usize::from(letter)).copied().unwrap_or(0);
     let accidental = match pc.wrapping_add(12).wrapping_sub(natural) % 12 {

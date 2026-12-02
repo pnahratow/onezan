@@ -70,13 +70,13 @@ fn connect_std_handles() {
         (STD_ERROR_HANDLE, "CONOUT$"),
     ];
     for (which, device) in streams {
-        // SAFETY: plain Win32 calls; the handle opened stays open for the process's life.
-        unsafe {
-            if !valid(GetStdHandle(which)) {
-                let h = open(device);
-                if h != INVALID_HANDLE_VALUE {
-                    SetStdHandle(which, h);
-                }
+        // SAFETY: a plain Win32 query.
+        let current = unsafe { GetStdHandle(which) };
+        if !valid(current) {
+            let h = open(device);
+            if h != INVALID_HANDLE_VALUE {
+                // SAFETY: a plain Win32 call; the handle opened stays open for the process's life.
+                unsafe { SetStdHandle(which, h) };
             }
         }
     }

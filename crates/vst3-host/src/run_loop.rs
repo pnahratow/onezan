@@ -166,6 +166,10 @@ impl IRunLoopTrait for Frame {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "registering and unregistering handlers of ours, all for one reason"
+)]
 mod tests {
     use super::*;
     use std::io::Write;

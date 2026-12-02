@@ -56,6 +56,26 @@ crates/engine/          onezan-engine: MIDI in, audio out, timing
   report.rs             Considered / Verdict: what was considered and why (startup report)
   offline.rs            render_offline (checks without an audio device)
   tests/                plugin.rs (offline, against a real plugin), midi_hotplug.rs (virtual port)
+crates/music/           onezan-music: the music as plain values (no window, devices or files, so
+                        all of it is tested without them; build/check.sh keeps its dependencies
+                        to an allowed list: midly only)
+  fingering.rs          the fingering table: major, natural/harmonic/melodic minor, 12 keys, both
+                        hands, any octaves; the preview the window shows; scale exercises
+                        (Exercise: hands together an octave apart, one hand, contrary motion
+                        from the key-note; 1 to 4 octaves, contrary at most 2; kept on 88 keys)
+  chords.rs             chord names (root, type, inversion, spelling) and a fingering for the held
+                        keys; shown in the line above the keyboard
+  song.rs               Song (a scale exercise, or a MIDI file via midly), Run (play along with
+                        the metronome, or wait; each note played with its offset in ms and
+                        velocity: Run::evenness)
+  notation.rs           how a song is written: staff and clef per note, clef changes,
+                        accidentals by key signature and bar, ledger lines, seconds shifted
+  ladder.rs             the tempo ladder: clean (every note on time, timing spread within
+                        ±30 ms) goes up a step, a near miss stays, many misses go down; steps
+                        are metronome markings at 1, then 2, then 4 notes a click (by notes a
+                        minute); starts at 60 when the scale or exercise changes; stars
+  reading.rs            the sight-reading trainer: lessons, phrases, what to read next
+  free_play.rs          free play written down as a song (Take)
 apps/onezan/            no command (or `gui`): the window; CLI: list [--all] | midi |
                         play [PLUGIN] [--midi PORT] [--demo] | render [PLUGIN]
   main.rs               command line, play, render
@@ -90,23 +110,13 @@ apps/onezan/            no command (or `gui`): the window; CLI: list [--all] | m
   calibration.rs        timing calibration: a key on each of 16 clicks at 80 BPM; the median
                         offset (a robust spread decides if it is trusted), saved and taken off
                         every note when judging
-  ladder.rs             the tempo ladder: clean (every note on time, timing spread within
-                        ±30 ms) goes up a step, a near miss stays, many misses go down; steps
-                        are metronome markings at 1, then 2, then 4 notes a click (by notes a
-                        minute); starts at 60 when the scale or exercise changes; stars
-  chords.rs             chord names (root, type, inversion, spelling) and a fingering for the held
-                        keys; shown in the line above the keyboard
-  fingering.rs          the fingering table: major, natural/harmonic/melodic minor, 12 keys, both
-                        hands, any octaves; the preview the window shows; scale exercises
-                        (Exercise: hands together an octave apart, one hand, contrary motion
-                        from the key-note; 1 to 4 octaves, contrary at most 2; kept on 88 keys)
-  waterfall.rs          falling notes: Song (a scale exercise, or a MIDI file via
-                        midly), Run (play along with the metronome, or wait; each note played
-                        with its offset in ms and velocity: Run::evenness), drawing
+  waterfall.rs          falling notes: draws a Song and its Run (onezan-music) over the keys
   staff.rs              music notation with Bravura (assets/fonts/, SIL OFL 1.1, embedded
                         unchanged: a subset may not keep the name): the clef and key signature
                         in each row of the scales window; a song on the staff (the notes
-                        view's Staff), see "The staff"
+                        view's Staff), laid out in lines of bars from onezan-music's notation,
+                        see "The staff"
+  reading_view.rs       the sight-reading trainer's report
 apps/onezan/build.rs    embeds assets/piano/*.sf2 when present (cfg onezan_piano), else warns;
                         on Windows (MinGW) compiles the exe's icon in
 build/                  fetch-piano.sh (the built-in piano into assets/piano/, git-ignored);
@@ -372,7 +382,7 @@ about 0.2 s so it fits 300 BPM).
 
 ## Scale fingering
 
-`apps/onezan/src/fingering.rs`. Major, natural, harmonic and melodic minor in all twelve keys,
+`crates/music/src/fingering.rs`. Major, natural, harmonic and melodic minor in all twelve keys,
 both hands, for any number of octaves, the traditional fingering. Each hand is stored as one
 finger per scale degree plus the fingers that differ at the ends (the left hand's 5 on the bottom
 root, the right hand's 5 on the top one, a different start finger). Melodic minor comes down as
@@ -404,7 +414,7 @@ and the fingers only move by passing the thumb under (right hand up) or crossing
 
 ## Chords
 
-`apps/onezan/src/chords.rs`. A line between the bar and the keyboard names what is held: the
+`crates/music/src/chords.rs`. A line between the bar and the keyboard names what is held: the
 chord's symbol (C/E), its name (C major, first inversion) and its notes as played, spelled from
 the root (E G# B, not E Ab B). Keys that make no chord show their names, and for two notes the
 interval. Once the keys are up the last chord stays, dimmed. A chord held gets fingering badges on
@@ -616,7 +626,7 @@ says "Open a song"; opening or dropping a MIDI file switches to it.
   notes are spelled by degree (`Scale::letter`: F# major's seventh is E#, Db major has Gb), a
   song's by the MIDI file's first key signature (flats or sharps; `chords::letter_of`), without
   one the usual names (Db Eb F# Ab Bb). Written with # and b like the chord line. Tests in
-  `waterfall.rs`.
+  `crates/music/src/song.rs`.
 - **The song's key** next to its name ("C major", dimmed), when the file gives one: its first
   key signature (`Song::key`, `Key::name`). Optional in MIDI files: notation programs write it,
   recordings and DAW exports often not (or a default C major that may be wrong); nothing is shown
@@ -683,7 +693,7 @@ they are centred as a block; when one fills the width nothing moves.
   height (5 to 16 points).
 ## Sight reading
 
-The trainer (`reading.rs`; plan in ROADMAP.md, research in docs/research/sight-reading.md).
+The trainer (`crates/music/src/reading.rs`; plan in ROADMAP.md, research in docs/research/sight-reading.md).
 "Learn sight reading" on the feature button switches it on (remembered); it always uses the staff,
 the keyboard shows no scale, and the scale and song controls are hidden.
 

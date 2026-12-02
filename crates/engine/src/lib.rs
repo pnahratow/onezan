@@ -32,6 +32,11 @@ pub use report::{Considered, Verdict};
 pub use rtrb::{Consumer, Producer, RingBuffer};
 pub use timing::{MidiTiming, SharedTiming, TimedEvent};
 
+/// The unit tests count allocations on the audio path (`callback`'s tests).
+#[cfg(test)]
+#[global_allocator]
+static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
 /// Capacity of each MIDI queue (events between two audio blocks).
 pub const QUEUE_CAP: usize = 1024;
 /// The largest block the plugin is configured for; the plugin processes bigger ones in parts.

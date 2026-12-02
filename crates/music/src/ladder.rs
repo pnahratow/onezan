@@ -1,13 +1,15 @@
-//! The tempo ladder for scale exercises: a run played clean moves the metronome up to the next
-//! metronome marking, a near miss stays, a run with many notes missed goes one marking down
-//! (teachers raise the tempo gradually and step back when it falls apart: see
-//! docs/research/learning-scales.md, sections 4 and 6). What counts as clean is here.
+//! The tempo ladder for scale exercises.
+//!
+//! A run played clean moves the metronome up to the next metronome marking, a near miss stays,
+//! a run with many notes missed goes one marking down (teachers raise the tempo gradually and
+//! step back when it falls apart: see docs/research/learning-scales.md, sections 4 and 6).
+//! What counts as clean is here.
 //!
 //! Past the fastest marking the click does not get faster: two notes go to each click at half
 //! the tempo (208 → 108, two a beat), later four, as teachers keep the beat and change the
 //! subdivision. The ladder climbs in notes per minute.
 
-use crate::waterfall::Evenness;
+use crate::song::Evenness;
 
 /// The traditional metronome markings (Maelzel's): the steps of the ladder.
 pub const MARKINGS: [u32; 39] = [
@@ -20,6 +22,7 @@ pub const MARKINGS: [u32; 39] = [
 pub const START: Speed = Speed { bpm: 60, per_beat: 1 };
 
 /// The most the timing may spread (its standard deviation) for a clean run, in milliseconds.
+///
 /// onezan's own choice (no teaching source puts a number on it): about 3 to 10 % of the time
 /// between two notes over the ladder's tempos.
 pub const CLEAN_SPREAD_MS: f64 = 30.0;
@@ -29,6 +32,7 @@ pub const CLEAN_SPREAD_MS: f64 = 30.0;
 pub const NEAR_MISS: f64 = 0.9;
 
 /// Whether a run was clean: every note on time, and the timing within [`CLEAN_SPREAD_MS`].
+#[must_use]
 pub fn clean(e: &Evenness) -> bool {
     e.notes > 0 && e.played == e.notes && e.spread_ms.is_some_and(|s| s <= CLEAN_SPREAD_MS)
 }
@@ -36,13 +40,16 @@ pub fn clean(e: &Evenness) -> bool {
 /// The most stars a run gets.
 pub const MAX_STARS: u8 = 5;
 
-/// Stars for a run, 0 to 5, in step with the ladder: 5 clean with every gauge good (timing,
-/// early or late, loudness, hands together), 4 clean (both go up a marking), 3 a near miss
-/// (stays), 2 at least three quarters of the notes on time, 1 at least half, 0 fewer.
+/// Stars for a run, 0 to 5, in step with the ladder.
+///
+/// 5 clean with every gauge good (timing, early or late, loudness, hands together), 4 clean
+/// (both go up a marking), 3 a near miss (stays), 2 at least three quarters of the notes on
+/// time, 1 at least half, 0 fewer.
+#[must_use]
 pub fn stars(e: &Evenness) -> u8 {
     let share =
         f64::from(u32::try_from(e.played).unwrap_or(u32::MAX)) / f64::from(u32::try_from(e.notes.max(1)).unwrap_or(1));
-    let all_good = || e.gauges().iter().all(|g| g.grade() == crate::waterfall::Grade::Good);
+    let all_good = || e.gauges().iter().all(|g| g.grade() == crate::song::Grade::Good);
     if clean(e) && all_good() {
         5
     } else if clean(e) {
@@ -64,11 +71,13 @@ pub struct Speed {
 }
 
 impl Speed {
+    #[must_use]
     pub fn notes_per_minute(self) -> u32 {
         self.bpm.saturating_mul(u32::from(self.per_beat.max(1)))
     }
 
     /// "88", or "112 ×2" for two notes a click.
+    #[must_use]
     pub fn short(self) -> String {
         match self.per_beat {
             0 | 1 => self.bpm.to_string(),
@@ -77,6 +86,7 @@ impl Speed {
     }
 
     /// "88", or "112, two notes a click".
+    #[must_use]
     pub fn long(self) -> String {
         match self.per_beat {
             0 | 1 => self.bpm.to_string(),
@@ -92,6 +102,7 @@ const TOP_FOUR: u32 = 160;
 /// The ladder's steps, slowest first: every marking with one note a click, then two notes a
 /// click from where that is faster than the fastest one, then four likewise, up to
 /// [`TOP_FOUR`].
+#[must_use]
 pub fn steps() -> Vec<Speed> {
     let mut out: Vec<Speed> = Vec::new();
     for per_beat in [1u8, 2, 4] {
@@ -109,6 +120,7 @@ pub fn steps() -> Vec<Speed> {
 }
 
 /// The step after `s` (the first faster one; `s` itself at the top).
+#[must_use]
 pub fn next(s: Speed) -> Speed {
     steps()
         .into_iter()
@@ -117,6 +129,7 @@ pub fn next(s: Speed) -> Speed {
 }
 
 /// The step before `s` (the last slower one; `s` itself at the bottom).
+#[must_use]
 pub fn previous(s: Speed) -> Speed {
     steps()
         .into_iter()
@@ -127,6 +140,7 @@ pub fn previous(s: Speed) -> Speed {
 
 /// The speed after a run at `s`: up when clean, the same after a near miss, down after one
 /// with many notes missed.
+#[must_use]
 pub fn after(e: &Evenness, s: Speed) -> Speed {
     if clean(e) {
         return next(s);
@@ -137,6 +151,7 @@ pub fn after(e: &Evenness, s: Speed) -> Speed {
 }
 
 /// What the end of a run says about the ladder: clean or not, and the speed of the next run.
+#[must_use]
 pub fn verdict(clean: bool, s: Speed, next: Speed) -> String {
     let (now, then) = (s.long(), next.long());
     match (clean, next.notes_per_minute().cmp(&s.notes_per_minute())) {
@@ -251,7 +266,7 @@ mod tests {
 
     #[test]
     fn gauges_rate_each_measure() {
-        use crate::waterfall::Grade;
+        use crate::song::Grade;
         let mut e = run(29, 29, Some(14.0));
         e.lean_ms = Some(-18.0);
         e.hands_apart_ms = Some(40.0);

@@ -140,6 +140,10 @@ impl IBStreamTrait for MemoryStream {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "a sequence of calls on one stream of ours, all for one reason"
+)]
 mod tests {
     use super::*;
     use vst3::ComWrapper;
@@ -149,6 +153,7 @@ mod tests {
         let s = ComWrapper::new(MemoryStream::default());
         let mut data = *b"hello world";
         let mut n = 0;
+        // SAFETY: our own stream; every pointer is to a live local of the right size.
         unsafe {
             assert_eq!(s.write(data.as_mut_ptr().cast(), 11, &raw mut n), kResultOk);
             assert_eq!(n, 11);
@@ -178,6 +183,7 @@ mod tests {
     fn overwrites_in_place_and_grows() {
         let s = ComWrapper::new(MemoryStream::from_bytes(b"abcdef".to_vec()));
         let mut x = *b"XYZ";
+        // SAFETY: our own stream; `x` is 3 bytes, the out-pointers may be null.
         unsafe {
             s.seek(4, crate::util::venum(kIBSeekSet), std::ptr::null_mut());
             s.write(x.as_mut_ptr().cast(), 3, std::ptr::null_mut());
@@ -186,6 +192,7 @@ mod tests {
         s.rewind();
         let mut buf = [0u8; 2];
         let mut n = 0;
+        // SAFETY: our own stream; `buf` is 2 bytes, `n` a live local.
         unsafe { s.read(buf.as_mut_ptr().cast(), 2, &raw mut n) };
         assert_eq!(&buf, b"ab");
     }

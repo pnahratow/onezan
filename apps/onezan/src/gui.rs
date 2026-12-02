@@ -5,11 +5,8 @@
 //! the keyboard. On Linux that needs X11, so the
 //! window runs on X11 (XWayland under a Wayland desktop).
 
-use crate::chords::{self, Chord, Reading};
 use crate::embed::{Embedded, PixelRect};
 use crate::features::{Cx, Feature, Practice, Press, View, note_off, note_on};
-use crate::fingering::Hand;
-use crate::fingering::{Preview, Shown};
 use crate::fit::Fit;
 use crate::keyboard::{self, KeyLook};
 use crate::progress::Recorder;
@@ -21,6 +18,9 @@ use anyhow::{Result, anyhow, bail};
 use egui::{Color32, RichText};
 use onezan_engine::metronome::{MAX_BPM, MIN_BPM};
 use onezan_engine::{Click, Keys, Metronome, MidiChange, MidiTiming, Output, Verdict};
+use onezan_music::chords::{self, Chord, Reading};
+use onezan_music::fingering::Hand;
+use onezan_music::fingering::{Preview, Shown};
 use onezan_vst3_host::PluginInfo;
 use onezan_vst3_host::{Editor, MidiEvent};
 use std::cell::RefCell;
@@ -2388,7 +2388,7 @@ mod tests {
     fn c_major() -> Shown {
         Preview::from_name("C major")
             .unwrap()
-            .shown(crate::fingering::Exercise::default())
+            .shown(onezan_music::fingering::Exercise::default())
     }
 
     #[test]
