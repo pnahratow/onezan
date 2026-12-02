@@ -9,6 +9,19 @@ still has to be done for 0.3.0, even for checks done here.
 
 ## Owed
 
+### Windows fit their content (branch `polish-0.3`, 2026-12-02)
+
+Seen on Linux (Hyprland) with the windows floated by hand: Options and sight-reading progress
+open showing all of their content, Instruments shrinks to its list, Scales takes the screen's
+height and moves up to stay on it. Owed, on a floating desktop (Windows; GNOME or KDE):
+
+- Options, Instruments, Scales and Progress each open with nothing cut off and no scroll bar,
+  unless the content is taller than the screen.
+- Scales (taller than most screens) stays on the screen, its bottom above the task bar.
+- Resize one by hand: it keeps that size while open.
+- Expand "How onezan decides" in Progress: it scrolls (the window does not grow after opening).
+- With two screens, on the second one: a window stays on that screen.
+
 ### Light theme as paper (branch `polish-0.3`, 2026-12-02)
 
 Seen on Linux in screenshots: falling notes, a scale on the staff, sight reading, the progress

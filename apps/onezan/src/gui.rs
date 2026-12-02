@@ -9,6 +9,7 @@ use crate::chords::{self, Chord, Reading};
 use crate::embed::{Embedded, PixelRect};
 use crate::fingering::Hand;
 use crate::fingering::{Exercise, Hands, Preview, Scale, Shown};
+use crate::fit::Fit;
 use crate::keyboard::{self, KeyLook};
 use crate::progress::{Practice, Recorder};
 use crate::session::{Options, Remembered, Section, Session, port_name};
@@ -172,6 +173,16 @@ struct OpenWindows {
     scales: bool,
     instruments: bool,
     reading: ReadingWindow,
+    fit: Fits,
+}
+
+/// How each window sizes itself to its content.
+#[derive(Default)]
+struct Fits {
+    options: Fit,
+    scales: Fit,
+    instruments: Fit,
+    reading: Fit,
 }
 
 /// The sight-reading progress window: open or not, and the days read, as last read, and when.
@@ -801,7 +812,8 @@ impl App {
     /// the main window.
     fn options_window(&mut self, ctx: &egui::Context) {
         let metronome = self.metronome().cloned();
-        let builder = window("onezan options").with_inner_size([420.0, 560.0]);
+        let fit = &mut self.open.fit.options;
+        let builder = fit.sized(window("onezan options"), [420.0, 560.0]);
         let size = &mut self.options_size;
         let (session, audio_note, lists) = (self.session.as_ref(), self.audio_note.as_deref(), &mut self.menus);
         let theme = &mut self.theme;
@@ -820,47 +832,49 @@ impl App {
                 ui.ctx().request_repaint();
             }
             egui::CentralPanel::default().show(ui, |ui| {
-                ui.heading("Metronome");
-                ui.add_space(6.0);
-                match &metronome {
-                    Some(m) => metronome_options(ui, m),
-                    None => {
-                        ui.label("No audio: nothing to set.");
-                    }
-                }
-                let Some(s) = session else { return };
-                let in_use = |label| {
-                    s.section(label)
-                        .map_or_else(String::new, |sec: &Section| sec.short.clone())
-                };
-                ui.add_space(12.0);
-                ui.heading("Audio output");
-                ui.label(RichText::new(format!("In use: {}", in_use("audio out"))).weak())
-                    .on_hover_text(s.section("audio out").map_or_else(String::new, explain));
-                ui.add_space(4.0);
-                // Listed when the window opens (it takes a moment), again after it is reopened.
-                let outputs = lists.outputs.get_or_insert_with(onezan_engine::audio_outputs);
-                output_menu(ui, outputs, s, audio_note, &mut pick);
-                ui.add_space(12.0);
-                ui.heading("MIDI timing");
-                ui.label(RichText::new(format!("In use: {}", in_use("timing"))).weak())
-                    .on_hover_text(s.section("timing").map_or_else(String::new, explain));
-                ui.add_space(4.0);
-                timing_menu(ui, s.timing(), &mut pick);
-                ui.add_space(12.0);
-                ui.heading("Timing calibration");
-                *calibration_action = calibration_section(ui, &calibration_state, s.output_delay());
-                ui.add_space(12.0);
-                ui.heading("Appearance");
-                ui.horizontal(|ui| {
-                    for (choice, label) in [
-                        (egui::ThemePreference::Dark, "Dark"),
-                        (egui::ThemePreference::Light, "Light"),
-                    ] {
-                        if ui.radio_value(theme, choice, label).clicked() {
-                            ui.ctx().set_theme(choice);
+                fit.show(ui, |ui| {
+                    ui.heading("Metronome");
+                    ui.add_space(6.0);
+                    match &metronome {
+                        Some(m) => metronome_options(ui, m),
+                        None => {
+                            ui.label("No audio: nothing to set.");
                         }
                     }
+                    let Some(s) = session else { return };
+                    let in_use = |label| {
+                        s.section(label)
+                            .map_or_else(String::new, |sec: &Section| sec.short.clone())
+                    };
+                    ui.add_space(12.0);
+                    ui.heading("Audio output");
+                    ui.label(RichText::new(format!("In use: {}", in_use("audio out"))).weak())
+                        .on_hover_text(s.section("audio out").map_or_else(String::new, explain));
+                    ui.add_space(4.0);
+                    // Listed when the window opens (it takes a moment), again after it is reopened.
+                    let outputs = lists.outputs.get_or_insert_with(onezan_engine::audio_outputs);
+                    output_menu(ui, outputs, s, audio_note, &mut pick);
+                    ui.add_space(12.0);
+                    ui.heading("MIDI timing");
+                    ui.label(RichText::new(format!("In use: {}", in_use("timing"))).weak())
+                        .on_hover_text(s.section("timing").map_or_else(String::new, explain));
+                    ui.add_space(4.0);
+                    timing_menu(ui, s.timing(), &mut pick);
+                    ui.add_space(12.0);
+                    ui.heading("Timing calibration");
+                    *calibration_action = calibration_section(ui, &calibration_state, s.output_delay());
+                    ui.add_space(12.0);
+                    ui.heading("Appearance");
+                    ui.horizontal(|ui| {
+                        for (choice, label) in [
+                            (egui::ThemePreference::Dark, "Dark"),
+                            (egui::ThemePreference::Light, "Light"),
+                        ] {
+                            if ui.radio_value(theme, choice, label).clicked() {
+                                ui.ctx().set_theme(choice);
+                            }
+                        }
+                    });
                 });
             });
             ui.ctx().input(|i| i.viewport().close_requested())
@@ -879,6 +893,7 @@ impl App {
         }
         if close {
             self.open.options = false;
+            self.open.fit.options.closed();
             self.options_size = None;
             self.menus.outputs = None;
         }
@@ -961,7 +976,8 @@ impl App {
         let list = &scan.plugins;
         let current = self.session.as_ref().map(|s| s.instrument().id().to_owned());
         let note = self.instrument_note.clone();
-        let builder = window("onezan instruments").with_inner_size([440.0, 420.0]);
+        let fit = &mut self.open.fit.instruments;
+        let builder = fit.sized(window("onezan instruments"), [440.0, 420.0]);
         let (mut pick, mut rescan, mut toggle_star) = (None, false, None::<String>);
         let mut retry = None::<std::path::PathBuf>;
         let favorites = &self.favorite_instruments;
@@ -1003,7 +1019,7 @@ impl App {
                         }
                     });
                 };
-                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                fit.show(ui, |ui| {
                     if !starred.is_empty() {
                         ui.label(RichText::new("Favorites").strong());
                         for r in &starred {
@@ -1037,6 +1053,7 @@ impl App {
         }
         if close {
             self.open.instruments = false;
+            self.open.fit.instruments.closed();
         }
     }
 
@@ -1052,7 +1069,8 @@ impl App {
             self.practice_read = Some(Instant::now());
         }
         ctx.request_repaint_after(PRACTICE_REFRESH);
-        let builder = window("onezan scales").with_inner_size([640.0, 640.0]);
+        let fit = &mut self.open.fit.scales;
+        let builder = fit.sized(window("onezan scales"), [640.0, 640.0]);
         let (preview, order, practice) = (&mut self.preview, &mut self.scale_order, &self.practice);
         let (clean, exercise) = (&self.clean, self.exercise);
         let favorites = &mut self.favorite_scales;
@@ -1080,12 +1098,15 @@ impl App {
                     }
                 });
                 ui.separator();
-                scale_list(ui, preview, *order, (practice, clean, exercise), favorites);
+                fit.show(ui, |ui| {
+                    scale_list(ui, preview, *order, (practice, clean, exercise), favorites);
+                });
             });
             ui.ctx().input(|i| i.viewport().close_requested())
         });
         if close {
             self.open.scales = false;
+            self.open.fit.scales.closed();
             self.practice_read = None;
         }
     }
@@ -1105,24 +1126,26 @@ impl App {
         let report = self.notes.reading.as_ref().map(|r| r.trainer.report(now));
         let days = &self.open.reading.days;
         let history = self.recorder.is_some();
-        let builder = window("onezan sight reading").with_inner_size([700.0, 720.0]);
+        let fit = &mut self.open.fit.reading;
+        let builder = fit.sized(window("onezan sight reading"), [700.0, 720.0]);
         let close = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("reading"), builder, |ui, _| {
             egui::CentralPanel::default().show(ui, |ui| {
                 if !history {
                     ui.label(RichText::new("Practice history is off (see the log): nothing is kept").weak());
                 }
-                match &report {
+                fit.show(ui, |ui| match &report {
                     Some(r) => crate::reading_view::show(ui, r, days, now),
                     None => {
                         ui.label("Switch on Sight reading (below the bar) to see where you are.");
                     }
-                }
+                });
             });
             ui.ctx().input(|i| i.viewport().close_requested())
         });
         if close {
             self.open.reading.open = false;
             self.open.reading.read = None;
+            self.open.fit.reading.closed();
         }
     }
 
@@ -3017,7 +3040,7 @@ fn scale_list(
         .ok()
         .and_then(|d| i64::try_from(d.as_millis()).ok());
     let mut toggle = None;
-    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+    ui.vertical(|ui| {
         egui::Grid::new("scales")
             .num_columns(6)
             .striped(true)

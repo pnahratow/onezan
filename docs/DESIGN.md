@@ -126,6 +126,13 @@ works on any GL driver (the VM has only llvmpipe).
   the main window). It holds the audio output, the MIDI timing, the metronome's volume and sound,
   and the theme. It is repainted when the desktop resizes it (a tiling desktop does so at once;
   once it stayed white without that).
+- **Window sizes** (`fit.rs`): the options, instruments, scales and sight-reading windows fit
+  their content. For 0.7 s after opening, each asks for the size that shows everything without
+  scrolling (taller or shorter, wider but never narrower than it opened), at most the screen
+  less room for bars; whatever is longer scrolls. A window that would then hang over the bottom
+  or right of the screen moves up or left (only on a screen starting at the top, where its edges
+  are known). After that the size is the player's; the next opening starts at the size last
+  fitted. Tiling desktops ignore the ask, and Wayland gives no position, so there it only resizes.
 - **Status bar**, left to right: the instrument (opens the instruments window), the MIDI port
   (green dot when connected, "plug in a keyboard" otherwise; a menu), a pedal light (amber while
   sustain is down; always there, so nothing moves; a click latches the pedal down, the next click

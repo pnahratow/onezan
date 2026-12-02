@@ -20,7 +20,7 @@ fn accent(ui: &Ui) -> Color32 {
 
 /// The window's contents, at `now_ms`.
 pub fn show(ui: &mut Ui, report: &Report, days: &[Day], now_ms: i64) {
-    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+    ui.vertical(|ui| {
         summary(ui, report);
         ui.add_space(8.0);
         next_step(ui, report);

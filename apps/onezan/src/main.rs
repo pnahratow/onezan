@@ -15,6 +15,7 @@ mod chords;
 mod console;
 mod embed;
 mod fingering;
+mod fit;
 mod gui;
 mod instrument_state;
 mod keyboard;
