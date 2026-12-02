@@ -2,35 +2,26 @@
 
 Last updated: 2026-12-02. Read this first when resuming.
 
-## Handoff (2026-12-02, mid-work)
+## Handoff (2026-12-02)
 
-Work stopped in the middle of step 4 (the sight-reading trainer). State:
+Step 4 (the sight-reading trainer) runs and was seen working on Linux, played by mouse clicks
+from an empty history until F4 came in. Fixed from that first look:
 
-- **Done and committed**: the staff renderer as a page (lines of bars, half-page turns,
-  clef changes, warning clefs); scale exercises on the staff; the research
-  (docs/research/sight-reading.md) and the roadmap built on it.
-- **Written, builds, clippy clean, all tests pass, NOT yet seen running** (last commit):
-  - `reading.rs`: lessons (15, method-book order), items, per-item stats (last 20 attempts,
-    secure at 90% right and median ≤ 1.5 s), spaced-repetition boxes, phrase generator (ends
-    on the key note, steps/skips, motif, no repeats), `Trainer` replayed from the history,
-    `Session` (keeps a phrase ahead, judges phrases, drops two finished at a time).
-  - `waterfall.rs` `Run`: `attempts` (first key and time while a note is next), `look`,
-    `start_now`, `extend`, `rebase`, `first_try_wrong`, `next_note`.
-  - `progress.rs`: `readings` table, `record_reading`, `readings()`, `today_start_ms()`.
-  - `gui.rs`: "Sight reading" button in the notes controls (remembered: `reading` in
-    settings.json); staff forced; waiting starts by itself; strip above (last phrase, new
-    note) and below (lesson, note strength bars, notes today / all told); keyboard shows no
-    scale while reading. `staff.rs`: amber for a note hit after a wrong first key.
-- **Next**:
-  1. Launch with the trainer on and look: `build/windows-vm`-style screenshot helper is in
-     the session scratchpad only; write settings with `"notes_view":true,"reading":true` to
-     a throwaway XDG_CONFIG_HOME (see QA.md's plugin-crash setup for the pattern). Check the
-     page, both strips, playing by mouse clicks, the phrase hand-over and page turns.
-  2. Fix what that shows; then the paced mode (with the click) through a few phrases.
-  3. DESIGN.md section "Sight reading", QA.md checks, ROADMAP step 4 marked started.
-  4. Later (decided): wait vs. click stays a manual switch for now; automating it is an open
-     teaching question.
+- A reader faster than the tempo, waiting on the staff, had right keys thrown away and recorded
+  as wrong (a note had to be within a beat of the music's clock). Now on the staff the next
+  note can always be played and the cursor jumps to the note after it (`Run::ahead`).
+- Playing along with nobody playing recorded every note as missed and dragged secure notes back
+  down. Now a phrase with no key struck is not recorded and stops the run.
+- The first note of a run was timed from when the run started (time spent getting ready).
+- A note with few attempts was not picked more, though its bar showed it weak; "needs practice"
+  now follows the bar. Played along, a note's bar could not pass half (no times).
+- Short lines centred; no final double bar on the endless trainer; no "C major chord" in the
+  start hint while reading.
 
+**Next**: the hand checks with a real keyboard (QA.md, "The sight-reading trainer"), above all
+the paced mode, which clicks cannot play in time. Then step 5 or the rest of step 4 (ROADMAP.md).
+Small things seen, not done: after a stop the page shows phrases that a restart replaces; Stop
+while waiting restarts at once (waiting starts by itself), so the button does little there.
 
 ## Where we are
 

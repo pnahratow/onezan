@@ -693,6 +693,7 @@ pub fn draw(painter: &Painter, area: Rect, song: &Song, run: Option<&Run>, sig: 
     // The page's systems as a block, centred in the area.
     let used = f32::from(u8::try_from(slots.min(systems.len()).max(1)).unwrap_or(1)) * page.tall;
     let top = area.top() + ((area.height() - used) / 2.0).max(0.0);
+    let mut laid = Vec::new();
     for (k, slot) in shown_systems(current, systems.len(), slots) {
         let Some(&(first, end)) = systems.get(k) else { continue };
         let (from, to) = (bar_beat(first), bar_beat(end));
@@ -723,6 +724,17 @@ pub fn draw(painter: &Painter, area: Rect, song: &Song, run: Option<&Run>, sig: 
             right,
             per_beat: per_beat_here,
         };
+        laid.push((k, sys, changes, sys_sig, warnings));
+    }
+    // Lines that are all short (the trainer's phrases, a short song) are centred as a block;
+    // when one fills the width, nothing moves (a short last line stays at the left).
+    let widest = laid.iter().map(|(_, s, ..)| s.right).fold(left, f32::max);
+    let shift = ((area.right() - space - widest) / 2.0).max(0.0);
+    for (k, mut sys, changes, sys_sig, warnings) in laid {
+        sys.left += shift;
+        sys.notes += shift;
+        sys.right += shift;
+        let right = sys.right;
         draw_system(
             painter,
             &page,
@@ -733,7 +745,7 @@ pub fn draw(painter: &Painter, area: Rect, song: &Song, run: Option<&Run>, sig: 
             (k == current).then_some(beat),
             colours,
         );
-        let last = k.saturating_add(1) == systems.len();
+        let last = k.saturating_add(1) == systems.len() && !song.endless;
         draw_bar_line(painter, &page, &sys, right, last, colours);
         for (st, clef) in warnings {
             let at = CLEF_CHANGE_AT.mul_add(-space, 0.2f32.mul_add(-space, right));
@@ -976,6 +988,7 @@ mod tests {
             key: None,
             per_beat: 1,
             breaks: Vec::new(),
+            endless: false,
             keys: Vec::new(),
         }
     }

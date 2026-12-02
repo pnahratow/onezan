@@ -427,15 +427,16 @@ impl Stats {
         if self.recent.is_empty() {
             return 1.5;
         }
-        let speed = self.median_secs().map_or(1.0, |s| (SECURE_SECS / s).min(1.0));
-        let weak = self.right().mul_add(-speed, 1.0);
+        // As weak as its bar is empty: wrong, slow, or tried too few times to tell.
+        let weak = 1.0 - self.strength();
         let due = if now_ms >= self.due_ms { 0.5 } else { 0.0 };
         weak + due
     }
 
     /// How strong it is, 0 to 1, for the progress strip.
     fn strength(&self) -> f64 {
-        let speed = self.median_secs().map_or(0.5, |s| (SECURE_SECS / s).min(1.0));
+        // No times (played along, where on time is fast enough): speed is not in question.
+        let speed = self.median_secs().map_or(1.0, |s| (SECURE_SECS / s).min(1.0));
         let filled = ratio(self.recent.len().min(SECURE_MIN), SECURE_MIN);
         self.right() * speed * filled
     }
@@ -933,6 +934,7 @@ pub fn song_of(phrases: &[Phrase]) -> Song {
         per_beat: 1,
         breaks,
         keys,
+        endless: true,
     }
 }
 
@@ -949,6 +951,14 @@ pub struct Session {
     /// How the last phrase went, and the last step on (shown above the music).
     pub message: Option<String>,
     pub news: Option<String>,
+    /// The run has had no note judged yet: waiting, its first note's time is the time spent
+    /// getting ready, not reading, so it is left out.
+    fresh: bool,
+    /// The run's key count when the last phrase was judged.
+    presses: usize,
+    /// Playing along, a whole phrase went by with no key struck: it is not recorded (the
+    /// player is away, not wrong) and the run should stop.
+    pub idle: bool,
 }
 
 impl Session {
@@ -962,6 +972,9 @@ impl Session {
             judged: 0,
             message: None,
             news: None,
+            fresh: true,
+            presses: 0,
+            idle: false,
         }
     }
 
@@ -970,8 +983,18 @@ impl Session {
         song_of(&self.phrases)
     }
 
-    /// A run through the phrases ready; waiting, it starts at the first note at once.
-    pub fn run(&self, wait: bool) -> crate::waterfall::Run {
+    /// A run through the phrases ready; waiting, it starts at the first note at once. A run
+    /// after one stopped part-way starts on two new phrases (the judged ones are done with).
+    pub fn run(&mut self, wait: bool, now_ms: i64) -> crate::waterfall::Run {
+        if self.judged > 0 {
+            let first = self.trainer.next_phrase(0.0, now_ms);
+            let second = self.trainer.next_phrase(beats(PHRASE), now_ms);
+            self.phrases = vec![first, second];
+            self.judged = 0;
+        }
+        self.fresh = true;
+        self.presses = 0;
+        self.idle = false;
         let mut run = crate::waterfall::Run::new(self.song(), wait);
         run.start_now();
         run
@@ -988,13 +1011,17 @@ impl Session {
                 break;
             };
             let first = self.judged.saturating_mul(PHRASE);
+            let fresh = std::mem::take(&mut self.fresh);
             let results: Vec<(usize, bool, Option<f64>, Option<u8>)> = (0..PHRASE)
                 .map(|i| {
                     let n = first.saturating_add(i);
                     if run.wait {
                         run.attempts.iter().find(|a| a.note == n).map_or_else(
                             || (i, run.status(n) == crate::waterfall::Status::Hit, None, None),
-                            |a| (i, a.correct, Some(a.secs * 1000.0), Some(a.key)),
+                            |a| {
+                                let ms = (!(fresh && i == 0)).then_some(a.secs * 1000.0);
+                                (i, a.correct, ms, Some(a.key))
+                            },
                         )
                     } else {
                         let offset = run.hits.iter().find(|h| h.note == n).and_then(|h| h.offset_ms);
@@ -1002,13 +1029,18 @@ impl Session {
                     }
                 })
                 .collect();
+            self.judged = self.judged.saturating_add(1);
+            let struck = std::mem::replace(&mut self.presses, run.presses) != run.presses;
+            if !run.wait && !struck {
+                self.idle = true;
+                continue;
+            }
             let attempts = attempts_of(phrase, &results, !run.wait, now_ms);
             self.message = Some(summary(&attempts));
             if let Some(news) = self.trainer.record(&attempts) {
                 self.news = Some(news);
             }
             out.extend(attempts);
-            self.judged = self.judged.saturating_add(1);
         }
         // The phrase after the one being read is always there.
         let current = next / PHRASE;
@@ -1249,7 +1281,7 @@ mod tests {
     fn a_session_keeps_a_line_ahead() {
         let t = Trainer::new(&[], 0, 0, 9);
         let mut session = Session::new(t, 0);
-        let mut run = session.run(true);
+        let mut run = session.run(true, 0);
         assert_eq!(run.song.notes.len(), 2 * PHRASE);
         assert_eq!(run.song.breaks, vec![0.0, 8.0]);
         let mut time = 0.0;
@@ -1274,7 +1306,9 @@ mod tests {
         assert_eq!(recorded.len(), 4 * PHRASE);
         let wrong: Vec<bool> = recorded.iter().map(|a| a.correct).collect();
         assert_eq!(wrong.iter().filter(|c| !**c).count(), 4);
-        assert!(recorded.iter().all(|a| a.ms.is_some()));
+        // The run's first note is untimed (getting ready), every other one timed.
+        assert!(recorded[0].ms.is_none());
+        assert!(recorded[1..].iter().all(|a| a.ms.is_some()));
         assert!(recorded[0].wrong_key.is_some() && recorded[1].wrong_key.is_none());
         assert!(
             session
@@ -1284,6 +1318,29 @@ mod tests {
                 .starts_with("7 of 8 right first time")
         );
         assert_eq!(session.trainer.total_notes, 32);
+    }
+
+    #[test]
+    fn a_line_gone_by_unplayed_is_not_held_against_the_player() {
+        let mut session = Session::new(Trainer::new(&[], 0, 0, 9), 0);
+        let mut run = session.run(false, 0);
+        let mut recorded = Vec::new();
+        // Playing along: one key in the first phrase (wrong), then nothing.
+        let mut m = 0.0;
+        while m < 30.0 && !session.idle {
+            run.advance(Some(m), 0.0, 60.0);
+            if (run.beat() - 2.0).abs() < 0.05 {
+                run.press(30, Some(80), 0.0, 60.0, m);
+            }
+            recorded.extend(session.step(&mut run, 1_000));
+            m += 0.1;
+        }
+        assert!(session.idle, "the run is to stop");
+        assert_eq!(recorded.len(), PHRASE, "the played phrase counts, the unplayed one not");
+        assert_eq!(session.trainer.total_notes, 8);
+        // A new run starts afresh.
+        let _ = session.run(false, 0);
+        assert!(!session.idle);
     }
 
     #[test]

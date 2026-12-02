@@ -590,7 +590,12 @@ onezan (ROADMAP.md, "Notation and sight reading").
   the line being read never moves and the next one is always there to read ahead. A blue cursor
   marks the song's beat in the line being read: the same clock as the falling notes, so play
   along and wait work the same. The song's `breaks` start a line early (the trainer's phrases);
-  its `keys` change the key at a line's start. A double bar ends the song.
+  its `keys` change the key at a line's start. A double bar ends the song (not the trainer's,
+which has no end: `Song::endless`). When every line shown is short (the trainer's phrases),
+they are centred as a block; when one fills the width nothing moves.
+- **Waiting, on the staff** (`Run::ahead`): the next note can be played however far ahead of
+  the tempo, and the cursor jumps to the note after it: a reader's place, not a playhead. With
+  falling notes a note must have come within a beat of the keys, as before.
 - **Staves**: the grand staff (right hand treble, left hand bass), or one staff when only one
   hand plays. Messages (start, count-in) go in a strip above the page, not over the music.
 - **Pitch only**: black noteheads without stems, placed across by their beat (spaced so the two
@@ -612,9 +617,44 @@ onezan (ROADMAP.md, "Notation and sight reading").
 - **Seconds** in a chord: the upper note moves right. Ledger lines reach 0.4 space past the head.
 - **Fingers**: above the treble staff for the right hand, below the bass staff for the left.
 - **Colours**: the falling notes' dark background; a note turns green when played on time, red
-  when missed.
+  when missed, amber when it was hit after a wrong first key (waiting).
 - Sizes from Bravura's metadata (engraving defaults), the staff space fitted to the area's
   height (5 to 16 points).
+## Sight reading
+
+The trainer (`reading.rs`; plan in ROADMAP.md, research in docs/research/sight-reading.md).
+"Sight reading" in the notes controls switches it on (remembered); it always uses the staff,
+the keyboard shows no scale, and the scale and song controls are hidden.
+
+- **What is tracked**: items, a note on its staff as the key writes it (`Item`). Each item keeps
+  its last 20 attempts (`Stats`): first key right or not, and the time to it (waiting) or
+  whether on time (playing along). Secure: at least 6 attempts, 90% right, median time at most
+  1.5 s (no times, played along: on time is fast enough). The strength bar is right share ×
+  speed × attempts-so-far (up to 6); how much an item needs practice is one minus that, plus
+  0.5 when it is due.
+- **Spaced repetition**: boxes of 0, 2, 10, 60 minutes, 1, 3 and 7 days; a good answer moves an
+  item up a box, a wrong or slow one down two.
+- **Lessons** (`LESSONS`, 15, method-book order: right hand C position steps then skips, left
+  hand, G and F positions, 4ths and 5ths, the whole staff, ledger lines, keys). A lesson's notes
+  come in one at a time (`unlocks`), each once all so far are secure; "New note: F4" says so.
+- **Phrases**: two bars of four notes, generated to read like music (`generate`: one hand
+  position, mostly steps, some skips, a motif now and then, ending on the key note), never one
+  of the last 50 again. 70% come from the current lesson, the rest from earlier ones with the
+  most to review. Weak and due notes are picked more; a note just come in appears at least twice
+  until it has three attempts.
+- **The session** (`Session`): two phrases on the page, a line each; a new one is added as one
+  starts, and finished ones go two at a time, so the lines keep their places (half-page turns).
+  A phrase is judged when the player moves past it, its attempts recorded in the practice
+  history (`readings` table) and summed up above the music ("7 of 8 right first time, 0.8 s a
+  note"). Everything is replayed from the history at start (`Trainer::new`), so a better rule
+  later applies to the past too.
+- **Waiting** ("Wait for me"): the run starts by itself and waits at each note. The first note
+  of a run is not timed (that time is getting ready, not reading).
+- **Playing along** (the metronome): Space starts it with a count-in. A phrase that goes by with
+  no key struck at all is not recorded and stops the run ("a line went by unplayed"): the
+  player is away, not wrong. A run started after one stopped part-way starts on new phrases.
+- Waiting or the click is the player's switch for now (ROADMAP.md, step 4).
+
 ## Saved between starts
 
 Everything is best effort: what is missing, damaged or no longer works gives way to the

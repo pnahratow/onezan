@@ -63,6 +63,8 @@ pub struct Song {
     /// Key changes on the staff: from this beat (a line's start) on, this many sharps
     /// (positive) or flats (negative).
     pub keys: Vec<(f64, i8)>,
+    /// More is added as it is played (the sight-reading trainer): no end on the staff.
+    pub endless: bool,
 }
 
 /// A key as a MIDI file gives it: its signature's sharps (positive) or flats (negative), and
@@ -139,6 +141,7 @@ impl Song {
             key: None,
             per_beat,
             breaks: Vec::new(),
+            endless: false,
             keys: Vec::new(),
         }
     }
@@ -258,6 +261,7 @@ impl Song {
             per_beat: 1,
             bpm: tempo.and_then(bpm_of),
             breaks: Vec::new(),
+            endless: false,
             keys: Vec::new(),
         })
     }
@@ -399,6 +403,11 @@ pub struct Run {
     pub attempts: Vec<Attempt>,
     /// Waiting: the note that is next, and since when (the window's clock, seconds).
     next_since: Option<(usize, f64)>,
+    /// Waiting, with the whole line in view (the staff): the next note may be played however
+    /// far ahead of the music, which jumps to it. Falling notes must come within a beat.
+    pub ahead: bool,
+    /// Keys struck in the run, right or wrong.
+    pub presses: usize,
 }
 
 /// Waiting: the first key played for a note while it was the next to play, and how long after
@@ -563,6 +572,8 @@ impl Run {
             verdict: None,
             attempts: Vec::new(),
             next_since: None,
+            ahead: false,
+            presses: 0,
         }
     }
 
@@ -740,9 +751,11 @@ impl Run {
     /// whether it played a note.
     pub fn press(&mut self, key: u8, velocity: Option<u8>, ago: f64, bpm: f64, time: f64) -> bool {
         let beat = if self.wait { self.beat } else { self.beat - ago.max(0.0) };
+        self.presses = self.presses.saturating_add(1);
+        let next = if self.wait { self.next_step() } else { None };
         let found = if self.wait {
             // A note of the next chord (the notes starting together), from a beat before it.
-            self.next_step().filter(|&step| beat >= step - 1.0).and_then(|step| {
+            next.filter(|&step| self.ahead || beat >= step - 1.0).and_then(|step| {
                 self.song
                     .notes
                     .iter()
@@ -764,6 +777,13 @@ impl Run {
             *s = Status::Hit;
             true
         });
+        // On the staff the cursor is a reader's place, not a playhead: on to the next note.
+        if hit
+            && self.ahead
+            && let Some(step) = next
+        {
+            self.beat = self.beat.max(self.next_step().unwrap_or(step));
+        }
         // Waiting: the first key for the note that is next, with the time it took.
         if self.wait
             && let Some((i, since)) = self.next_since
@@ -1166,6 +1186,24 @@ mod tests {
         assert!((r.beat() - 0.5).abs() < 1e-9, "on again");
         assert!(r.press(62, None, 0.0, 60.0, 0.0), "the next chord, played early");
         assert_eq!(r.best_streak, 3);
+    }
+
+    #[test]
+    fn on_the_staff_waiting_never_holds_a_fast_reader_back() {
+        // Every note played at once, the music not moved on: falling notes take only what
+        // has come within a beat; on the staff every note counts and the music jumps along.
+        let hits = |ahead: bool| {
+            let mut r = Run::new(c_major(), true);
+            r.ahead = ahead;
+            let keys: Vec<u8> = r.song.notes.iter().take(24).map(|n| n.key).collect();
+            let hit = keys.iter().filter(|&&k| r.press(k, None, 0.0, 60.0, 0.0)).count();
+            (hit, r.beat())
+        };
+        let (falling, _) = hits(false);
+        let (staff, beat) = hits(true);
+        assert!(falling < 24, "{falling}");
+        assert_eq!(staff, 24);
+        assert!(beat > 1.0, "the music came along: {beat}");
     }
 
     #[test]

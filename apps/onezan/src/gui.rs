@@ -1294,8 +1294,8 @@ impl App {
             return;
         }
         let wait = self.notes.wait;
-        if let Some(r) = &self.notes.reading {
-            self.notes.run = Some(r.run(wait));
+        if let Some(r) = self.notes.reading.as_mut() {
+            self.notes.run = Some(r.run(wait, crate::progress::now_ms()));
         } else {
             let Some(song) = self.falling_song().map(Cow::into_owned) else {
                 return;
@@ -1484,7 +1484,9 @@ impl App {
             pressed.clear();
         }
         let mut stopped = false;
+        let ahead = self.notes.staff || self.notes.reading.is_some();
         if let Some(run) = self.notes.run.as_mut().filter(|r| !r.finished()) {
+            run.ahead = ahead;
             let beat = metronome.as_ref().and_then(|m| m.beat_now());
             // Play along: the metronome switched off stops the run.
             stopped = !run.wait && metronome.as_ref().is_some_and(|m| !m.is_on());
@@ -1495,6 +1497,7 @@ impl App {
             }
             if let Some(reading) = self.notes.reading.as_mut() {
                 let attempts = reading.step(run, crate::progress::now_ms());
+                stopped |= reading.idle;
                 if !attempts.is_empty()
                     && let Some(r) = &self.recorder
                 {
@@ -1681,12 +1684,15 @@ impl App {
         };
         // A scale starts with Space or by playing its I chord.
         let start = match (&self.notes.song, self.preview) {
+            _ if self.notes.reading.is_some() => "Space".to_owned(),
             (None, Preview::Scale(s)) => format!("Space or a {} chord", s.tonic_chord_name()),
             _ => "Space".to_owned(),
         };
         match run {
             None => big(
-                if self.notes.wait && staff {
+                if self.notes.reading.as_ref().is_some_and(|r| r.idle) {
+                    format!("Stopped: a line went by unplayed. {start}: start again, with the metronome")
+                } else if self.notes.wait && staff {
                     format!("{start}: start. The music waits for each note until you play it.")
                 } else if self.notes.wait {
                     format!("{start}: start. The notes wait at the keys until you play them.")

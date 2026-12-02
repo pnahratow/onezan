@@ -9,6 +9,21 @@ still has to be done for 0.3.0, even for checks done here.
 
 ## Owed
 
+### The sight-reading trainer (branch `polish-0.3`, 2026-12-02)
+
+Seen on Linux by clicking keys with the mouse (xdotool), from an empty history to F4 coming in:
+the page, both strips, waiting, judging (green, amber), the hand-over between phrases, the
+page turns, history kept across a restart, a paced run left unplayed stopping by itself. Still
+to do with a real keyboard:
+
+| Check | Linux | Windows |
+|---|---|---|
+| Waiting, read a few minutes: phrases read like music, the weak note comes up more, new notes come in at a fair pace (not too fast, not stuck) | | |
+| Playing along at a comfortable tempo: notes on time turn green, the summary says "n of 8 on time", the page turns in time to read ahead | | |
+| Playing along, stop playing: the run stops after the line, nothing recorded for it | | |
+| A later lesson: the left hand on the bass staff, a key signature, ledger lines | | |
+| Sight reading on/off is remembered; off again, the scale or song is back as before | | |
+
 ### The staff (branch `polish-0.3`, 2026-12-01)
 
 Seen in screenshots on Linux (D major hands together 2 octaves; A melodic minor right hand),

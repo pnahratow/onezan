@@ -33,7 +33,10 @@ Steps, in order:
    reading done predicts the skill best; no study shows flashcard drill carries over. So the
    trainer always shows phrases, tracks more than single notes, and moves on to a steady pulse
    early instead of only waiting.
-4. **The sight-reading trainer** (research section 10):
+4. **The sight-reading trainer** (research section 10). Started 2026-12-02: notes on their
+   staff as items, lessons, spaced repetition, phrases, both modes, volume shown (DESIGN.md,
+   "Sight reading"). Not yet: moves and patterns as items, kinds of wrong key, the click's
+   tempo ladder.
    - **Items scheduled, phrases shown.** onezan tracks small items: a note on its staff (a
      spelled pitch in its clef and key), and later the move to it (step, skip, 4th, 5th) and
      short patterns (five-finger runs, broken triads). The player always reads a short phrase
