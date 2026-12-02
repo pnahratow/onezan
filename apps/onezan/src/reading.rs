@@ -408,12 +408,7 @@ impl Stats {
 
     /// The median time to the first key lately, in seconds (waiting attempts).
     fn median_secs(&self) -> Option<f64> {
-        let mut times: Vec<f64> = self.recent.iter().filter_map(|&(_, t)| t).collect();
-        if times.is_empty() {
-            return None;
-        }
-        times.sort_by(f64::total_cmp);
-        times.get(times.len() / 2).copied()
+        median(self.recent.iter().filter_map(|&(_, t)| t).collect())
     }
 
     fn secure(&self) -> bool {
@@ -440,6 +435,12 @@ impl Stats {
         let filled = ratio(self.recent.len().min(SECURE_MIN), SECURE_MIN);
         self.right() * speed * filled
     }
+}
+
+/// The middle value (the upper one of an even count), if any.
+fn median(mut values: Vec<f64>) -> Option<f64> {
+    values.sort_by(f64::total_cmp);
+    values.get(values.len() / 2).copied()
 }
 
 /// `a / b` as a float.
@@ -522,9 +523,9 @@ pub struct Trainer {
 }
 
 impl Trainer {
-    /// The trainer after the history `attempts` (in the order played), at `now_ms`, with
-    /// `today_from` the start of today (ms since 1970).
-    pub fn new(attempts: &[Attempt], now_ms: i64, today_from: i64, seed: u64) -> Self {
+    /// The trainer after the history `attempts` (in the order played), with `today_from` the
+    /// start of today (ms since 1970).
+    pub fn new(attempts: &[Attempt], today_from: i64, seed: u64) -> Self {
         let mut t = Self {
             stats: HashMap::new(),
             unlocks: unlocks(),
@@ -536,19 +537,10 @@ impl Trainer {
             today_notes: 0,
             today_from,
         };
-        let mut i = 0;
-        while let Some(first) = attempts.get(i) {
-            let phrase = first.phrase;
-            let end = attempts
-                .iter()
-                .skip(i)
-                .position(|a| a.phrase != phrase)
-                .map_or(attempts.len(), |n| i.saturating_add(n));
-            t.record(attempts.get(i..end).unwrap_or(&[]));
-            t.phrases = t.phrases.max(phrase);
-            i = end;
+        for phrase in attempts.chunk_by(|a, b| a.phrase == b.phrase) {
+            t.record(phrase);
+            t.phrases = phrase.iter().fold(t.phrases, |n, a| n.max(a.phrase));
         }
-        let _ = now_ms;
         t
     }
 
@@ -575,8 +567,8 @@ impl Trainer {
             .collect()
     }
 
-    /// The items of the step the player is at, with how strong each is (0 to 1), whether it is
-    /// secure, and whether it just came in.
+    /// The items of the step the player is at, with how strong each is (0 to 1) and whether it
+    /// is secure.
     pub fn current_items(&self) -> Vec<(Item, f64, bool)> {
         let u = self.unlock();
         Self::items(self.lesson(), u.notes)
@@ -744,21 +736,7 @@ fn item(lesson: &Lesson, diatonic: i32, alter: i8) -> Item {
         clef,
         diatonic,
         alter,
-        from_key: alter != 0 && signature_alter(letter, lesson.sig) == alter,
-    }
-}
-
-/// How the key signature of `sig` sharps or flats alters `letter` (0 = C).
-fn signature_alter(letter: u8, sig: i8) -> i8 {
-    const SHARPS: [u8; 7] = [3, 0, 4, 1, 5, 2, 6];
-    const FLATS: [u8; 7] = [6, 2, 5, 1, 4, 0, 3];
-    let n = usize::from(sig.unsigned_abs().min(7));
-    if sig > 0 && SHARPS.iter().take(n).any(|&l| l == letter) {
-        1
-    } else if sig < 0 && FLATS.iter().take(n).any(|&l| l == letter) {
-        -1
-    } else {
-        0
+        from_key: alter != 0 && crate::staff::signature_alter(letter, lesson.sig) == alter,
     }
 }
 
@@ -792,6 +770,12 @@ fn generate(lesson: &Lesson, items: &[Item], needs: &[f64], moves: u8, rng: &mut
     } else {
         rng.pick(&vec![1.0; items.len()])
     };
+    // Whether note `i`, as the `n`th, leaves the key note in reach in the notes left.
+    let ends_well = |i: usize, n: usize| {
+        let left = u32::try_from(PHRASE.saturating_sub(1).saturating_sub(n)).unwrap_or(0);
+        let reach = max.unsigned_abs().saturating_mul(left);
+        tonic.is_none_or(|t| pos(i).abs_diff(pos(t)) <= reach)
+    };
     let mut line = vec![start];
     let sequence = rng.unit() < 0.35;
     for n in 1..PHRASE {
@@ -810,10 +794,8 @@ fn generate(lesson: &Lesson, items: &[Item], needs: &[f64], moves: u8, rng: &mut
             let b = line.get(n.wrapping_sub(5)).copied().map(pos);
             if let (Some(a), Some(b)) = (a, b) {
                 let want = pos(prev).wrapping_add(a.wrapping_sub(b));
-                let left = u32::try_from(PHRASE.saturating_sub(1).saturating_sub(n)).unwrap_or(0);
-                let reach = max.unsigned_abs().saturating_mul(left);
                 if let Some(i) = items.iter().position(|it| it.diatonic == want)
-                    && tonic.is_none_or(|t| pos(i).abs_diff(pos(t)) <= reach)
+                    && ends_well(i, n)
                 {
                     line.push(i);
                     continue;
@@ -858,13 +840,10 @@ fn generate(lesson: &Lesson, items: &[Item], needs: &[f64], moves: u8, rng: &mut
             })
             .collect();
         // Only notes from which the key note can still be reached in the notes left.
-        let left = u32::try_from(PHRASE.saturating_sub(1).saturating_sub(n)).unwrap_or(0);
-        let reach = max.unsigned_abs().saturating_mul(left);
-        let reachable = |i: usize| tonic.is_none_or(|t| pos(i).abs_diff(pos(t)) <= reach);
         let kept: Vec<f64> = weights
             .iter()
             .enumerate()
-            .map(|(i, &w)| if reachable(i) { w } else { 0.0 })
+            .map(|(i, &w)| if ends_well(i, n) { w } else { 0.0 })
             .collect();
         let weights = if kept.iter().any(|w| *w > 0.0) { kept } else { weights };
         line.push(rng.pick(&weights));
@@ -888,28 +867,60 @@ fn run_length(line: &[usize], pos: &dyn Fn(usize) -> i32) -> usize {
     moves.iter().rev().take_while(|&&m| m == last).count()
 }
 
-/// The attempts of `phrase` from the run's results: for each of its notes (by its index in
-/// the phrase), waiting: the first key and the time to it; paced: on time or not, and the
-/// offset. Notes not yet judged are left out.
-pub fn attempts_of(
-    phrase: &Phrase,
-    results: &[(usize, bool, Option<f64>, Option<u8>)],
-    paced: bool,
-    t_ms: i64,
-) -> Vec<Attempt> {
-    results
-        .iter()
-        .filter_map(|&(i, correct, ms, key)| {
-            let it = phrase.items.get(i)?;
-            Some(Attempt {
-                t_ms,
-                item: it.id(),
-                phrase: phrase.number,
-                paced,
-                correct,
+/// How one note of a phrase went in the run.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Judged {
+    /// Waiting: the first key was right. Paced: played on time.
+    pub correct: bool,
+    /// Waiting: the time to the first key (none for a run's first note). Paced: how far from
+    /// the beat. In ms.
+    pub ms: Option<f64>,
+    /// Waiting: the first key played.
+    pub key: Option<u8>,
+}
+
+impl Judged {
+    /// Note `n` of `run`; `timed`: whether its time to the first key counts.
+    fn of(run: &crate::waterfall::Run, n: usize, timed: bool) -> Self {
+        let hit = run.status(n) == crate::waterfall::Status::Hit;
+        if !run.wait {
+            let ms = run.hits.iter().find(|h| h.note == n).and_then(|h| h.offset_ms);
+            return Self {
+                correct: hit,
                 ms,
-                wrong_key: key.filter(|_| !correct),
-            })
+                key: None,
+            };
+        }
+        run.attempts.iter().find(|a| a.note == n).map_or(
+            Self {
+                correct: hit,
+                ms: None,
+                key: None,
+            },
+            |a| Self {
+                correct: a.correct,
+                ms: timed.then_some(a.secs * 1000.0),
+                key: Some(a.key),
+            },
+        )
+    }
+}
+
+/// The attempts of `phrase` from how its notes went (`judged`, in order; notes past its end
+/// are left out).
+pub fn attempts_of(phrase: &Phrase, judged: &[Judged], paced: bool, t_ms: i64) -> Vec<Attempt> {
+    phrase
+        .items
+        .iter()
+        .zip(judged)
+        .map(|(it, j)| Attempt {
+            t_ms,
+            item: it.id(),
+            phrase: phrase.number,
+            paced,
+            correct: j.correct,
+            ms: j.ms,
+            wrong_key: j.key.filter(|_| !j.correct),
         })
         .collect()
 }
@@ -964,11 +975,9 @@ pub struct Session {
 impl Session {
     /// A session with the first two phrases ready.
     pub fn new(mut trainer: Trainer, now_ms: i64) -> Self {
-        let first = trainer.next_phrase(0.0, now_ms);
-        let second = trainer.next_phrase(beats(PHRASE), now_ms);
         Self {
+            phrases: first_phrases(&mut trainer, now_ms),
             trainer,
-            phrases: vec![first, second],
             judged: 0,
             message: None,
             news: None,
@@ -987,9 +996,7 @@ impl Session {
     /// after one stopped part-way starts on two new phrases (the judged ones are done with).
     pub fn run(&mut self, wait: bool, now_ms: i64) -> crate::waterfall::Run {
         if self.judged > 0 {
-            let first = self.trainer.next_phrase(0.0, now_ms);
-            let second = self.trainer.next_phrase(beats(PHRASE), now_ms);
-            self.phrases = vec![first, second];
+            self.phrases = first_phrases(&mut self.trainer, now_ms);
             self.judged = 0;
         }
         self.fresh = true;
@@ -1012,22 +1019,8 @@ impl Session {
             };
             let first = self.judged.saturating_mul(PHRASE);
             let fresh = std::mem::take(&mut self.fresh);
-            let results: Vec<(usize, bool, Option<f64>, Option<u8>)> = (0..PHRASE)
-                .map(|i| {
-                    let n = first.saturating_add(i);
-                    if run.wait {
-                        run.attempts.iter().find(|a| a.note == n).map_or_else(
-                            || (i, run.status(n) == crate::waterfall::Status::Hit, None, None),
-                            |a| {
-                                let ms = (!(fresh && i == 0)).then_some(a.secs * 1000.0);
-                                (i, a.correct, ms, Some(a.key))
-                            },
-                        )
-                    } else {
-                        let offset = run.hits.iter().find(|h| h.note == n).and_then(|h| h.offset_ms);
-                        (i, run.status(n) == crate::waterfall::Status::Hit, offset, None)
-                    }
-                })
+            let judged: Vec<Judged> = (0..PHRASE)
+                .map(|i| Judged::of(run, first.saturating_add(i), !(fresh && i == 0)))
                 .collect();
             self.judged = self.judged.saturating_add(1);
             let struck = std::mem::replace(&mut self.presses, run.presses) != run.presses;
@@ -1035,7 +1028,7 @@ impl Session {
                 self.idle = true;
                 continue;
             }
-            let attempts = attempts_of(phrase, &results, !run.wait, now_ms);
+            let attempts = attempts_of(phrase, &judged, !run.wait, now_ms);
             self.message = Some(summary(&attempts));
             if let Some(news) = self.trainer.record(&attempts) {
                 self.news = Some(news);
@@ -1067,6 +1060,13 @@ fn beats(n: usize) -> f64 {
     f64::from(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
+/// The two phrases a run starts with: one to read, one to read ahead.
+fn first_phrases(trainer: &mut Trainer, now_ms: i64) -> Vec<Phrase> {
+    let first = trainer.next_phrase(0.0, now_ms);
+    let second = trainer.next_phrase(beats(PHRASE), now_ms);
+    vec![first, second]
+}
+
 /// "7 of 8 right first time, 0.9 s a note" (waiting); "8 of 8 on time" (paced).
 fn summary(attempts: &[Attempt]) -> String {
     let right = attempts.iter().filter(|a| a.correct).count();
@@ -1074,13 +1074,12 @@ fn summary(attempts: &[Attempt]) -> String {
     if paced {
         return format!("{right} of {} on time", attempts.len());
     }
-    let mut times: Vec<f64> = attempts.iter().filter_map(|a| a.ms).collect();
-    times.sort_by(f64::total_cmp);
-    let median = times.get(times.len() / 2).map(|ms| ms / 1000.0);
-    median.map_or_else(
-        || format!("{right} of {} right first time", attempts.len()),
-        |s| format!("{right} of {} right first time, {s:.1} s a note", attempts.len()),
-    )
+    median(attempts.iter().filter_map(|a| a.ms).collect())
+        .map(|ms| ms / 1000.0)
+        .map_or_else(
+            || format!("{right} of {} right first time", attempts.len()),
+            |s| format!("{right} of {} right first time, {s:.1} s a note", attempts.len()),
+        )
 }
 
 #[cfg(test)]
@@ -1158,7 +1157,7 @@ mod tests {
 
     #[test]
     fn a_phrase_reads_like_music() {
-        let mut t = Trainer::new(&[], 0, 0, 7);
+        let mut t = Trainer::new(&[], 0, 7);
         for _ in 0..200 {
             let p = t.next_phrase(0.0, 0);
             assert_eq!(p.items.len(), PHRASE);
@@ -1177,7 +1176,7 @@ mod tests {
 
     #[test]
     fn no_phrase_comes_twice_in_a_row() {
-        let mut t = Trainer::new(&[], 0, 0, 3);
+        let mut t = Trainer::new(&[], 0, 3);
         let mut last: Vec<i32> = Vec::new();
         for _ in 0..100 {
             let p: Vec<i32> = t.next_phrase(0.0, 0).items.iter().map(|it| it.diatonic).collect();
@@ -1197,7 +1196,7 @@ mod tests {
                 history.push(attempt(*it, phrase, true, 700.0));
             }
         }
-        let t = Trainer::new(&history, 0, 0, 1);
+        let t = Trainer::new(&history, 0, 1);
         assert_eq!(
             t.unlock(),
             Unlock {
@@ -1210,7 +1209,7 @@ mod tests {
         for it in &notes {
             history.push(attempt(*it, 6, true, 700.0));
         }
-        let mut t = Trainer::new(&history, 0, 0, 1);
+        let mut t = Trainer::new(&history, 0, 1);
         assert_eq!(
             t.unlock(),
             Unlock {
@@ -1238,7 +1237,7 @@ mod tests {
                 history.push(attempt(*it, phrase, true, if i == 2 { 3000.0 } else { 600.0 }));
             }
         }
-        let t = Trainer::new(&history, 0, 0, 1);
+        let t = Trainer::new(&history, 0, 1);
         assert_eq!(t.unlock().notes, 3);
         let strong: Vec<bool> = t.current_items().iter().map(|&(_, _, secure)| secure).collect();
         assert_eq!(strong, vec![true, true, false]);
@@ -1261,13 +1260,13 @@ mod tests {
             // The fast history moves on to F4: compare at the same step, so leave the last phrase.
             .filter(|a| a.phrase <= 5)
             .collect();
-        let (weak, secure) = (share(t), share(Trainer::new(&fast, 0, 0, 1)));
+        let (weak, secure) = (share(t), share(Trainer::new(&fast, 0, 1)));
         assert!(weak > secure * 1.2, "E4 weak {weak:.2}, secure {secure:.2}");
     }
 
     #[test]
     fn phrases_make_a_song_a_line_each() {
-        let mut t = Trainer::new(&[], 0, 0, 5);
+        let mut t = Trainer::new(&[], 0, 5);
         let a = t.next_phrase(0.0, 0);
         let b = t.next_phrase(8.0, 0);
         let s = song_of(&[a, b]);
@@ -1279,7 +1278,7 @@ mod tests {
 
     #[test]
     fn a_session_keeps_a_line_ahead() {
-        let t = Trainer::new(&[], 0, 0, 9);
+        let t = Trainer::new(&[], 0, 9);
         let mut session = Session::new(t, 0);
         let mut run = session.run(true, 0);
         assert_eq!(run.song.notes.len(), 2 * PHRASE);
@@ -1322,7 +1321,7 @@ mod tests {
 
     #[test]
     fn a_line_gone_by_unplayed_is_not_held_against_the_player() {
-        let mut session = Session::new(Trainer::new(&[], 0, 0, 9), 0);
+        let mut session = Session::new(Trainer::new(&[], 0, 9), 0);
         let mut run = session.run(false, 0);
         let mut recorded = Vec::new();
         // Playing along: one key in the first phrase (wrong), then nothing.
@@ -1345,14 +1344,21 @@ mod tests {
 
     #[test]
     fn attempts_come_from_the_run() {
-        let mut t = Trainer::new(&[], 0, 0, 5);
+        let mut t = Trainer::new(&[], 0, 5);
         let p = t.next_phrase(0.0, 0);
-        let a = attempts_of(
-            &p,
-            &[(0, true, Some(800.0), Some(60)), (1, false, Some(2000.0), Some(65))],
-            false,
-            5,
-        );
+        let judged = [
+            Judged {
+                correct: true,
+                ms: Some(800.0),
+                key: Some(60),
+            },
+            Judged {
+                correct: false,
+                ms: Some(2000.0),
+                key: Some(65),
+            },
+        ];
+        let a = attempts_of(&p, &judged, false, 5);
         assert_eq!(a.len(), 2);
         assert_eq!(a[0].wrong_key, None);
         assert_eq!(a[1].wrong_key, Some(65));

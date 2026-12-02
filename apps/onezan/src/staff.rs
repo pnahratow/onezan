@@ -246,7 +246,7 @@ impl Pitch {
 }
 
 /// How the key signature of `sig` sharps (positive) or flats (negative) alters `letter`.
-fn signature_alter(letter: u8, sig: i8) -> i8 {
+pub fn signature_alter(letter: u8, sig: i8) -> i8 {
     let n = usize::from(sig.unsigned_abs().min(7));
     if sig > 0 && SHARP_LETTERS.iter().take(n).any(|&l| l == letter) {
         1
@@ -734,7 +734,6 @@ pub fn draw(painter: &Painter, area: Rect, song: &Song, run: Option<&Run>, sig: 
         sys.left += shift;
         sys.notes += shift;
         sys.right += shift;
-        let right = sys.right;
         draw_system(
             painter,
             &page,
@@ -745,10 +744,10 @@ pub fn draw(painter: &Painter, area: Rect, song: &Song, run: Option<&Run>, sig: 
             (k == current).then_some(beat),
             colours,
         );
-        let last = k.saturating_add(1) == systems.len() && !song.endless;
-        draw_bar_line(painter, &page, &sys, right, last, colours);
+        let the_end = k.saturating_add(1) == systems.len() && !song.endless;
+        draw_bar_line(painter, &page, &sys, sys.right, the_end, colours);
         for (st, clef) in warnings {
-            let at = CLEF_CHANGE_AT.mul_add(-space, 0.2f32.mul_add(-space, right));
+            let at = CLEF_CHANGE_AT.mul_add(-space, 0.2f32.mul_add(-space, sys.right));
             let y = page.y(sys.top, st, i32::from(clef.line()));
             glyph(painter, space, clef.change_glyph(), at, y, colours.ink);
         }

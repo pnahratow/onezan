@@ -325,6 +325,13 @@ struct Notes {
     reading: Option<Box<crate::reading::Session>>,
 }
 
+impl Notes {
+    /// The song shows on the staff: chosen, or sight reading (read from the staff, always).
+    const fn on_staff(&self) -> bool {
+        self.staff || self.reading.is_some()
+    }
+}
+
 /// A window of the app: its title, the app's id (the X11 class, which desktops match to
 /// `onezan.desktop`) and the icon. The icon is 128 px: a 256 px one does not fit in one X11
 /// request, and the window would have none.
@@ -1484,7 +1491,7 @@ impl App {
             pressed.clear();
         }
         let mut stopped = false;
-        let ahead = self.notes.staff || self.notes.reading.is_some();
+        let ahead = self.notes.on_staff();
         if let Some(run) = self.notes.run.as_mut().filter(|r| !r.finished()) {
             run.ahead = ahead;
             let beat = metronome.as_ref().and_then(|m| m.beat_now());
@@ -1660,8 +1667,7 @@ impl App {
             return;
         };
         let beat = run.map_or(-waterfall::COUNT_IN, Run::beat);
-        // Sight reading is read from the staff, always.
-        let staff = self.notes.staff || self.notes.reading.is_some();
+        let staff = self.notes.on_staff();
         if staff {
             self.draw_page(&painter, area, &song, run, beat);
         } else {
@@ -1775,7 +1781,7 @@ impl App {
             .map_or_else(Vec::new, crate::progress::readings);
         let now = crate::progress::now_ms();
         let seed = u64::try_from(now).unwrap_or(1) ^ 0x5EED;
-        let trainer = crate::reading::Trainer::new(&history, now, crate::progress::today_start_ms(), seed);
+        let trainer = crate::reading::Trainer::new(&history, crate::progress::today_start_ms(), seed);
         self.notes.reading = Some(Box::new(crate::reading::Session::new(trainer, now)));
     }
 
