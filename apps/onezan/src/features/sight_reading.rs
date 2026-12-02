@@ -11,13 +11,15 @@ use serde::{Deserialize, Serialize};
 use super::practice::{self, Practice, Stage};
 use super::{Cx, Feature, Press, View};
 use crate::fit::Fit;
-use onezan_music::reading::Session;
+use onezan_music::reading::{LessonDone, Session};
 use onezan_music::song::Run;
 
 /// The strip below the staff: the lesson and its notes, in points.
 const READING_STRIP: f32 = 64.0;
 /// How often the progress window reads the practice history again.
 const REFRESH: Duration = Duration::from_secs(3);
+/// How long a finished lesson is celebrated before the next one is shown, in seconds.
+const CELEBRATE: f64 = 2.8;
 
 #[derive(Default)]
 pub struct SightReading {
@@ -30,6 +32,9 @@ pub struct SightReading {
     days: Vec<onezan_music::reading::Day>,
     read: Option<Instant>,
     fit: Fit,
+    /// A lesson just finished, and when (the window's clock): celebrated, then the next
+    /// lesson is shown until the player starts it.
+    finished: Option<(LessonDone, f64)>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -89,6 +94,13 @@ impl Feature for SightReading {
     }
 
     fn tick(&mut self, cx: &mut Cx<'_>, presses: &[Press]) {
+        if let Some((_, since)) = self.finished {
+            // After the celebration, a key starts the next lesson (the key itself not read).
+            if cx.time - since >= CELEBRATE && !presses.is_empty() && cx.shown {
+                super::toggle_run(self, cx);
+            }
+            return;
+        }
         // Waiting: always ready, the next phrase waits for its first note.
         if cx.shown && self.practice.wait && self.practice.run.is_none() {
             super::toggle_run(self, cx);
@@ -102,8 +114,13 @@ impl Feature for SightReading {
             {
                 r.record_reading(attempts);
             }
-            session.idle
+            // A lesson finished ends the run there.
+            session.idle || session.lesson_done.is_some()
         });
+        if let Some(done) = session.lesson_done.take() {
+            self.practice.stop(cx);
+            self.finished = Some((done, cx.time));
+        }
     }
 
     fn controls(&mut self, ui: &mut egui::Ui, _cx: &mut Cx<'_>) {
@@ -135,7 +152,18 @@ impl Feature for SightReading {
         };
         let strip = practice::draw(painter, area, spans, &self.practice, &stage, cx);
         reading_strip(painter, strip, session);
-        lesson_note(painter, area, session.trainer.lesson());
+        if let Some((done, since)) = self.finished {
+            let t = cx.time - since;
+            if t < CELEBRATE {
+                cx.ctx.request_repaint();
+                celebrate(painter, area, done, t);
+            } else {
+                next_lesson(painter, area, done);
+            }
+        } else {
+            let (lesson, review) = session.reading();
+            lesson_note(painter, area, lesson, review);
+        }
     }
 
     fn windows(&mut self, cx: &mut Cx<'_>) {
@@ -157,6 +185,7 @@ impl Feature for SightReading {
     }
 
     fn new_run(&mut self, wait: bool, _cx: &mut Cx<'_>) -> Option<Run> {
+        self.finished = None;
         let session = self.session.as_mut()?;
         Some(session.run(wait, crate::progress::now_ms()))
     }
@@ -200,15 +229,140 @@ impl SightReading {
         }
     }
 }
-/// In the music's upper left, under the line for what to do: the lesson, and where the hand
-/// is (the five-finger position assumed, so the fingering is known).
-fn lesson_note(painter: &egui::Painter, area: egui::Rect, lesson: &onezan_music::reading::Lesson) {
+/// A lesson finished, `t` seconds ago: a card saying so, with confetti falling over the music.
+fn celebrate(painter: &egui::Painter, area: egui::Rect, done: LessonDone, t: f64) {
+    let pal = crate::palette::of_painter(painter);
+    #[expect(clippy::cast_possible_truncation, reason = "seconds of an animation")]
+    #[expect(clippy::as_conversions, reason = "no as-free f64 to f32 conversion")]
+    let t = t as f32;
+    #[expect(clippy::cast_possible_truncation, reason = "seconds of an animation")]
+    #[expect(clippy::as_conversions, reason = "no as-free f64 to f32 conversion")]
+    let fade = (((CELEBRATE as f32) - t) / 0.6).clamp(0.0, 1.0);
+    painter.rect_filled(area, 0.0, pal.paper.gamma_multiply(0.75));
+    // The card pops in: a little larger than its size, settling.
+    let pop = 0.12f32.mul_add(1.0 - (t / 0.25).clamp(0.0, 1.0), 1.0);
+    let card = egui::Rect::from_center_size(area.center(), egui::vec2(380.0 * pop, 150.0 * pop));
+    painter.rect_filled(card, 14.0, pal.card.gamma_multiply(fade));
+    painter.rect_stroke(
+        card,
+        14.0,
+        egui::Stroke::new(1.0, pal.card_edge.gamma_multiply(fade)),
+        egui::StrokeKind::Inside,
+    );
+    let line = |dy: f32, text: &str, size: f32, colour: egui::Color32| {
+        painter.text(
+            egui::pos2(card.center().x, dy.mul_add(pop, card.center().y)),
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(size * pop),
+            colour.gamma_multiply(fade),
+        );
+    };
+    line(-34.0, "Lesson done!", 32.0, pal.good);
+    line(10.0, done.done.name, 18.0, pal.ink);
+    line(40.0, "Every note secure", 14.0, pal.weak);
+    // Confetti: pieces falling from above the music, drifting and turning, through the whole
+    // celebration.
+    let colours = [pal.good, pal.cursor, pal.star, pal.fair, pal.bad];
+    for i in 0..140u32 {
+        let x0 = area.width().mul_add(rand01(i, 1), area.left());
+        let drift = (rand01(i, 2) - 0.5) * 60.0;
+        let sway = 18.0 * rand01(i, 6);
+        let fall = 120.0f32.mul_add(rand01(i, 3), 90.0);
+        let delay = 1.4 * rand01(i, 4);
+        let s = t - delay;
+        if s <= 0.0 {
+            continue;
+        }
+        let x = sway.mul_add(rand01(i, 7).mul_add(6.0, s * 3.0).sin(), drift.mul_add(s, x0));
+        let y = 160.0f32.mul_add(s * s, fall.mul_add(s, area.top() - 12.0));
+        let pos = egui::pos2(x, y);
+        if !area.expand(20.0).contains(pos) {
+            continue;
+        }
+        let spin = (s * 8.0f32.mul_add(rand01(i, 5), 6.0)).sin().abs();
+        let size = egui::vec2(9.0f32.mul_add(spin, 1.5), 6.0);
+        let colour = colours
+            .get(usize::try_from(i % 5).unwrap_or(0))
+            .copied()
+            .unwrap_or(pal.good);
+        painter.rect_filled(
+            egui::Rect::from_center_size(pos, size),
+            1.0,
+            colour.gamma_multiply(fade),
+        );
+    }
+}
+
+/// A number from 0 to 1 for piece `i`'s property `k`, the same every frame.
+fn rand01(i: u32, k: u32) -> f32 {
+    let x = i.wrapping_mul(2_654_435_761).wrapping_add(k.wrapping_mul(40_503));
+    let x = x ^ x.wrapping_shr(13);
+    let x = x.wrapping_mul(1_274_126_177);
+    f32::from(u16::try_from(x.wrapping_shr(16) % 1000).unwrap_or(0)) / 1000.0
+}
+
+/// After the celebration: the next lesson, over its first page, until the player starts.
+fn next_lesson(painter: &egui::Painter, area: egui::Rect, done: LessonDone) {
+    let pal = crate::palette::of_painter(painter);
+    painter.rect_filled(area, 0.0, pal.paper.gamma_multiply(0.6));
+    let width = (area.width() - 32.0).min(460.0);
+    let about = painter.layout(
+        done.next.hand_position(),
+        egui::FontId::proportional(14.0),
+        pal.weak,
+        width - 48.0,
+    );
+    let height = about.size().y + 150.0;
+    let card = egui::Rect::from_center_size(area.center(), egui::vec2(width, height));
+    painter.rect_filled(card, 14.0, pal.card);
+    painter.rect_stroke(
+        card,
+        14.0,
+        egui::Stroke::new(1.0, pal.card_edge),
+        egui::StrokeKind::Inside,
+    );
+    let top = card.top() + 22.0;
+    let centre = |y: f32, text: &str, size: f32, colour: egui::Color32| {
+        painter.text(
+            egui::pos2(card.center().x, y),
+            egui::Align2::CENTER_TOP,
+            text,
+            egui::FontId::proportional(size),
+            colour,
+        );
+    };
+    centre(top, "Next lesson", 14.0, pal.weak);
+    centre(top + 22.0, done.next.name, 24.0, pal.ink);
+    let about_top = top + 62.0;
+    painter.galley(
+        egui::pos2(card.center().x - about.size().x / 2.0, about_top),
+        about.clone(),
+        pal.weak,
+    );
+    centre(
+        about_top + about.size().y + 18.0,
+        "Space or a key to start",
+        15.0,
+        pal.cursor,
+    );
+}
+
+/// In the music's upper left, under the line for what to do: the lesson of the line being read
+/// (marked when it reviews an earlier one), and where the hand is (the five-finger position
+/// assumed, so the fingering is known).
+fn lesson_note(painter: &egui::Painter, area: egui::Rect, lesson: &onezan_music::reading::Lesson, review: bool) {
     let pal = crate::palette::of_painter(painter);
     let width = (area.width() * 0.4).clamp(220.0, 380.0);
     let at = egui::pos2(area.left() + 16.0, area.top() + practice::STAFF_STRIP + 4.0);
-    let title = painter.layout(lesson.name.to_owned(), egui::FontId::proportional(14.0), pal.ink, width);
+    let (name, colour) = if review {
+        (format!("Review: {}", lesson.name), pal.cursor)
+    } else {
+        (lesson.name.to_owned(), pal.ink)
+    };
+    let title = painter.layout(name, egui::FontId::proportional(14.0), colour, width);
     let below = at.y + title.size().y + 4.0;
-    painter.galley(at, title, pal.ink);
+    painter.galley(at, title, colour);
     let about = painter.layout(
         lesson.hand_position(),
         egui::FontId::proportional(13.0),

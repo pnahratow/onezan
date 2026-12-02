@@ -711,11 +711,17 @@ the keyboard shows no scale, and the scale and song controls are hidden.
   come in one at a time (`unlocks`), each once all so far are secure; "New note: F4" says so.
 - **Phrases**: two bars of four notes, generated to read like music (`generate`: one hand
   position, mostly steps, some skips, a motif now and then, ending on the key note), never one
-  of the last 50 again. 70% come from the current lesson, the rest from earlier ones with the
-  most to review. Weak and due notes are picked more; a note just come in appears at least twice
+  of the last 50 again. Review: up to 30% come from earlier lessons, but only those with a
+  note due for review or gone weak (a lesson known well stays away until its review time), and
+  none while a new lesson is at its first step. A review line is marked "Review: ..." in the
+  music's upper left. Weak and due notes are picked more; a note just come in appears at least twice
   until it has three attempts. In a five-finger position lesson the first note shows its finger
   (as exam tests print it) until that note is secure; the rest follow from the position, which
   the music's upper left names (`Lesson::hand_position`). Beyond one position, no fingering.
+- **A lesson's end**: when its last step is secure the run stops there (`Session::lesson_done`):
+  "Lesson done!" with confetti for a few seconds, then a card for the next lesson (its name and
+  hand position) over its first page, two phrases of the new lesson only. Space or any key
+  starts it; until then nothing starts by itself, also when waiting.
 - **The session** (`Session`): two phrases on the page, a line each; a new one is added as one
   starts, and finished ones go two at a time, so the lines keep their places (half-page turns).
   A phrase is judged when the player moves past it, its attempts recorded in the practice

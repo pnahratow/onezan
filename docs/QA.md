@@ -76,6 +76,8 @@ play; a song's key button showing its fingering; Edit instrument during a scale 
 | Contrary motion: middle C struck once counts for both hands, at the start and where the hands meet again; the score is n of n with every note played once | | |
 | Learn a song, a file without a key signature: the key is guessed (the menu says "guessed"); with one, the file's key | | |
 | Sight reading, upper left: the lesson and its hand position (thumb and little finger named for position lessons, "no fingering is given" beyond one), changing as lessons change | | |
+| Sight reading, a lesson finished: the run stops, "Lesson done!" with confetti, then the next lesson's card over its first page; Space or a key starts it (that key not read); waiting does not start by itself before | | |
+| Sight reading, review: no earlier lesson's line until the new lesson's first new note is in; then one only when its notes are due or weak, marked "Review: ..." (blue) in the upper left | | |
 | Choosing another key: the staff's signature changes and the notes are spelled by it; the choice is kept at the next start; opening another song goes back to the file's key | | |
 
 ### The sight-reading trainer (branch `polish-0.3`, 2026-12-02)

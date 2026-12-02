@@ -61,6 +61,11 @@ Steps, in order:
    - Left to a teacher, and said so: posture, fingering, eyes off the hands, tone, ear.
 5. **Later, still for 0.3.0 if it fits**: rhythm (note lengths, rests, rhythm cells as items),
    two notes at once, "light-out" trials that measure reading ahead.
+6. **"Review known notes"** (asked for 2026-12-02): a mode of its own beside the lessons, with
+   phrases mixing everything learned so far, both clefs, the weakest and most due first. For a
+   warm-up, or a day without new material; it trains switching clefs on purpose. The lessons
+   themselves review an earlier lesson only when its notes are due or weak, marked "Review"
+   (done).
 
 ## Part 1: weaknesses
 

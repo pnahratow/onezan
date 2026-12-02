@@ -464,6 +464,11 @@ impl Stats {
             && self.median_secs().is_none_or(|s| s <= SECURE_SECS)
     }
 
+    /// Due for review, or no longer secure.
+    fn wants_review(&self, now_ms: i64) -> bool {
+        now_ms >= self.due_ms || !self.secure()
+    }
+
     /// How much it needs practice, 0 (secure and not due) to about 2.
     fn need(&self, now_ms: i64) -> f64 {
         if self.recent.is_empty() {
@@ -739,7 +744,13 @@ impl Trainer {
     /// the one most in need of practice.
     fn pick_lesson(&mut self, now_ms: i64) -> Unlock {
         let current = self.unlock();
-        if self.rng.unit() < CURRENT_SHARE {
+        // A lesson just begun is read without interruption until its first new note comes in.
+        let first_step = self
+            .level
+            .checked_sub(1)
+            .and_then(|l| self.unlocks.get(l))
+            .is_none_or(|before| before.lesson != current.lesson);
+        if first_step || self.rng.unit() < CURRENT_SHARE {
             return current;
         }
         // Earlier lessons, as far as they went: the last step reached in each.
@@ -754,6 +765,14 @@ impl Trainer {
                 earlier.push(*u);
             }
         }
+        // Only those with a note due for review or gone weak: a lesson known well stays away
+        // until its review time comes round.
+        earlier.retain(|u| {
+            let lesson = LESSONS.get(u.lesson).unwrap_or(&LESSONS[0]);
+            Self::items(lesson, u.notes)
+                .iter()
+                .any(|it| self.stats.get(&it.id()).is_some_and(|s| s.wants_review(now_ms)))
+        });
         let needs: Vec<f64> = earlier
             .iter()
             .map(|u| {
@@ -1212,10 +1231,20 @@ pub fn song_of(phrases: &[Phrase]) -> Song {
 /// The trainer's song's name.
 pub const NAME: &str = "Sight reading";
 
+/// A lesson finished: every step of it secure, the next lesson begun.
+#[derive(Debug, Clone, Copy)]
+pub struct LessonDone {
+    pub done: &'static Lesson,
+    pub next: &'static Lesson,
+}
+
 /// The trainer at work: the phrases in the run's song, judged as they are played, the next one
 /// added as the one before starts, so a line is always there to read ahead.
 pub struct Session {
     pub trainer: Trainer,
+    /// The lesson just finished, once: the run stops there, and the page holds the next
+    /// lesson's first phrases.
+    pub lesson_done: Option<LessonDone>,
     /// The phrases of the run's song, in order; the first `judged` are done.
     phrases: Vec<Phrase>,
     judged: usize,
@@ -1239,6 +1268,7 @@ impl Session {
         Self {
             phrases: first_phrases(&mut trainer, now_ms),
             trainer,
+            lesson_done: None,
             judged: 0,
             message: None,
             news: None,
@@ -1246,6 +1276,15 @@ impl Session {
             presses: 0,
             idle: false,
         }
+    }
+
+    /// The lesson of the phrase being read (the first not yet judged), and whether it is a
+    /// review of an earlier one.
+    #[must_use]
+    pub fn reading(&self) -> (&'static Lesson, bool) {
+        let current = self.trainer.unlock().lesson;
+        let lesson = self.phrases.get(self.judged).map_or(current, |p| p.lesson);
+        (LESSONS.get(lesson).unwrap_or(&LESSONS[0]), lesson != current)
     }
 
     /// The song of the phrases ready: what the page shows.
@@ -1292,10 +1331,20 @@ impl Session {
             }
             let attempts = attempts_of(phrase, &judged, !run.wait, now_ms);
             self.message = Some(summary(&attempts));
+            let before = self.trainer.lesson();
             if let Some(news) = self.trainer.record(&attempts) {
                 self.news = Some(news);
             }
             out.extend(attempts);
+            let next = self.trainer.lesson();
+            if next.name != before.name {
+                // The lesson ends here: the page turns to the next one's first phrases, read in
+                // a run of their own.
+                self.lesson_done = Some(LessonDone { done: before, next });
+                self.phrases = first_phrases(&mut self.trainer, now_ms);
+                self.judged = 0;
+                return out;
+            }
         }
         // The phrase after the one being read is always there.
         let current = next / PHRASE;
@@ -1707,6 +1756,96 @@ mod tests {
                 .starts_with("7 of 8 right first time")
         );
         assert_eq!(session.trainer.total_notes, 32);
+    }
+
+    /// A trainer `level` steps on, every note of each step read right and quickly at `t_ms`.
+    fn trained_to(level: usize, t_ms: i64) -> Trainer {
+        let mut t = Trainer::new(&[], 0, 11);
+        let mut phrase: i64 = 0;
+        while t.level < level {
+            let u = t.unlock();
+            let lesson = &LESSONS[u.lesson];
+            phrase = phrase.saturating_add(1);
+            let attempts: Vec<Attempt> = Trainer::items(lesson, u.notes)
+                .iter()
+                .map(|it| Attempt {
+                    t_ms,
+                    ..attempt(*it, phrase, true, 700.0)
+                })
+                .collect();
+            t.record(&attempts);
+        }
+        t
+    }
+
+    /// The lessons of 200 phrases from `t` at `now_ms`.
+    fn lessons_read(t: &mut Trainer, now_ms: i64) -> Vec<usize> {
+        (0..200).map(|_| t.next_phrase(0.0, now_ms).lesson).collect()
+    }
+
+    #[test]
+    fn an_earlier_lesson_comes_back_only_when_due_or_weak() {
+        let start = 1_000;
+        // Into the left hand's lesson, past its first step.
+        let second_step = unlocks().iter().position(|u| u.lesson == 1).unwrap() + 1;
+        let mut t = trained_to(second_step, start);
+        assert_eq!((t.unlock().lesson, t.lesson().name), (1, LESSONS[1].name));
+        // A minute later the right hand's notes are secure and not due: no review.
+        let soon = lessons_read(&mut t, start + 60_000);
+        assert!(soon.iter().all(|&l| l == 1), "{soon:?}");
+        // A month later they are due: some phrases review them, most stay in the lesson.
+        let later = lessons_read(&mut t, start + 30 * 24 * 3_600_000);
+        let review = later.iter().filter(|&&l| l == 0).count();
+        assert!((20..100).contains(&review), "{review} of 200");
+        // A right-hand note gone weak comes back without waiting to be due.
+        let c4 = item(&LESSONS[0], C4, 0);
+        let wrong: Vec<Attempt> = (0..6).map(|i| attempt(c4, 1_000 + i, false, 3_000.0)).collect();
+        t.record(&wrong);
+        let weak = lessons_read(&mut t, start + 60_000);
+        assert!(weak.contains(&0), "{weak:?}");
+    }
+
+    #[test]
+    fn a_new_lesson_is_not_interrupted_before_its_first_new_note() {
+        let start = 1_000;
+        let first_step = unlocks().iter().position(|u| u.lesson == 1).unwrap();
+        let mut t = trained_to(first_step, start);
+        assert_eq!(t.unlock().lesson, 1);
+        // Even with the right hand's notes long due.
+        let read = lessons_read(&mut t, start + 30 * 24 * 3_600_000);
+        assert!(read.iter().all(|&l| l == 1), "{read:?}");
+    }
+
+    #[test]
+    fn a_lesson_ends_and_the_next_starts_on_a_fresh_page() {
+        let mut session = Session::new(Trainer::new(&[], 0, 3), 0);
+        let mut run = session.run(true, 0);
+        let mut time = 0.0;
+        let mut done = None;
+        // Every note right and quick, until the first lesson is done.
+        for _ in 0..4000 {
+            run.look(time);
+            let i = run.next_note().unwrap();
+            let key = run.song.notes[i].key;
+            time += 0.8;
+            run.advance(None, 1.0, 60.0);
+            run.press(key, Some(80), 0.0, 60.0, time);
+            let _ = session.step(&mut run, 1_000);
+            if let Some(d) = session.lesson_done.take() {
+                done = Some(d);
+                break;
+            }
+        }
+        let done = done.expect("the first lesson ends");
+        assert_eq!(done.done.name, LESSONS[0].name);
+        assert_eq!(done.next.name, LESSONS[1].name);
+        assert_eq!(session.trainer.lesson().name, LESSONS[1].name);
+        // The page is the new lesson's: no phrase of the old one, no review yet.
+        let page = session.song();
+        assert!(page.notes.iter().all(|n| n.hand == LESSONS[1].hand), "{page:?}");
+        // The next run reads that page.
+        let run = session.run(true, 0);
+        assert_eq!(run.song.notes, page.notes);
     }
 
     #[test]
