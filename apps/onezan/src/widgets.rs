@@ -30,6 +30,61 @@ pub fn toggle(ui: &mut egui::Ui, on: &mut bool, text: impl Into<egui::WidgetText
     r
 }
 
+/// A row of controls, all centred on one line. Use it for every row of controls.
+pub fn row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    let height = button_height(ui);
+    let size = egui::vec2(ui.available_size_before_wrap().x, height);
+    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        controls_line_up(ui);
+        add(ui)
+    })
+}
+
+/// Makes every control in `ui` from here on a button's height, so controls side by side line
+/// up (a [`row`] does this; a grid of controls or a slider needs it called).
+///
+/// egui gives a control at least `interact_size.y` of height, and some (a combo box, a
+/// slider's number) grow only downwards to reach it. That is shorter than onezan's buttons, so
+/// they hang low next to a button, and each makes the row taller for the next.
+pub fn controls_line_up(ui: &mut egui::Ui) {
+    ui.spacing_mut().interact_size.y = button_height(ui);
+}
+
+/// The height of a button with one line of text.
+fn button_height(ui: &egui::Ui) -> f32 {
+    2.0f32.mul_add(
+        ui.spacing().button_padding.y,
+        ui.text_style_height(&egui::TextStyle::Button),
+    )
+}
+
+/// One choice of several, as a single outlined control with the chosen part filled, so the
+/// options read as alternatives and not as separate buttons. Each option is its value, label
+/// and hover text.
+///
+/// The outline is drawn on the buttons' edge, not around them: the control stays as tall as a
+/// button, so a row it is in stays centred (egui places some controls, such as a combo box, at
+/// the top of a row, and a taller neighbour would leave them high).
+pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options: &[(T, &str, &str)]) {
+    let r = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for &(option, label, tip) in options {
+            let chosen = *value == option;
+            let button = egui::Button::new(label).selected(chosen).frame_when_inactive(chosen);
+            if ui.add(button).on_hover_text(tip).clicked() {
+                *value = option;
+            }
+        }
+    });
+    let visuals = ui.visuals();
+    ui.painter().rect_stroke(
+        r.response.rect,
+        visuals.widgets.inactive.corner_radius,
+        visuals.widgets.noninteractive.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+}
+
 /// A star to click: filled for a favorite. Returns whether it was clicked.
 pub fn star(ui: &mut egui::Ui, is_fav: bool) -> bool {
     let (text, tip) = if is_fav {

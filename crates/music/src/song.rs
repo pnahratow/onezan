@@ -72,6 +72,28 @@ pub struct Key {
 }
 
 impl Key {
+    /// Every key a signature can give: major, then minor, each from seven flats to seven
+    /// sharps.
+    pub fn all() -> impl Iterator<Item = Self> {
+        [false, true]
+            .into_iter()
+            .flat_map(|minor| (-7..=7).map(move |sharps| Self { sharps, minor }))
+    }
+
+    /// The key named `name` ([`Key::name`]).
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::all().find(|k| k.name() == name)
+    }
+
+    /// The key with this tonic (pitch class) and mode, in the signature with fewer
+    /// accidentals (Db major, not C# major).
+    fn of_tonic(pc: u8, minor: bool) -> Option<Self> {
+        Self::all()
+            .filter(|k| k.minor == minor && k.scale().root == pc % 12)
+            .min_by_key(|k| k.sharps.unsigned_abs())
+    }
+
     /// Its place round the circle of fifths, 0 (seven flats) to 14 (seven sharps).
     fn fifths(self) -> usize {
         usize::try_from(self.sharps.clamp(-7, 7).saturating_add(7)).unwrap_or(7)
@@ -264,6 +286,48 @@ impl Song {
         })
     }
 
+    /// The key the notes sound in, for a file that does not say: the major or minor key whose
+    /// profile (Krumhansl and Kessler's ratings of how well each note fits a key) matches best
+    /// how long each pitch class sounds. `None` without notes.
+    #[must_use]
+    pub fn guess_key(&self) -> Option<Key> {
+        // How well each degree fits, from the tonic up by semitones (Krumhansl 1990).
+        const MAJOR: [f64; 12] = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+        const MINOR: [f64; 12] = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+        let mut sounding = [0.0f64; 12];
+        for n in &self.notes {
+            if let Some(d) = sounding.get_mut(usize::from(n.key % 12)) {
+                *d += n.len;
+            }
+        }
+        if sounding.iter().all(|&d| d <= 0.0) {
+            return None;
+        }
+        let fit = |profile: &[f64; 12], tonic: usize| {
+            let mut rotated = *profile;
+            rotated.rotate_right(tonic % 12);
+            correlation(&sounding, &rotated)
+        };
+        (0u8..12)
+            .flat_map(|t| [(t, false), (t, true)])
+            .map(|(t, minor)| {
+                let profile = if minor { &MINOR } else { &MAJOR };
+                (t, minor, fit(profile, usize::from(t)))
+            })
+            .max_by(|a, b| a.2.total_cmp(&b.2))
+            .and_then(|(t, minor, _)| Key::of_tonic(t, minor))
+    }
+
+    /// Writes the song in `key` (`None`: none known): its signature, and each note spelled by
+    /// it.
+    pub fn set_key(&mut self, key: Option<Key>) {
+        self.key = key;
+        let signature = key.map(|k| k.sharps);
+        for n in &mut self.notes {
+            n.letter = crate::chords::letter_of(n.key % 12, signature);
+        }
+    }
+
     /// The notes that start, and those that end, after `from` and up to `to` (beats): what to
     /// play as the song moves on. Each as (key, velocity).
     #[must_use]
@@ -288,6 +352,21 @@ impl Song {
     pub fn end(&self) -> f64 {
         self.notes.iter().map(|n| n.beat + n.len).fold(0.0, f64::max)
     }
+}
+
+/// Pearson's correlation of `a` and `b` (0 when either is flat).
+fn correlation(a: &[f64], b: &[f64]) -> f64 {
+    let n = f64::from(u32::try_from(a.len().min(b.len())).unwrap_or(u32::MAX)).max(1.0);
+    let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+    let (mut ab, mut aa, mut bb) = (0.0, 0.0, 0.0);
+    for (x, y) in a.iter().zip(b) {
+        let (dx, dy) = (x - ma, y - mb);
+        ab = dx.mul_add(dy, ab);
+        aa = dx.mul_add(dx, aa);
+        bb = dy.mul_add(dy, bb);
+    }
+    let d = (aa * bb).sqrt();
+    if d > 0.0 { ab / d } else { 0.0 }
 }
 
 /// Beats a minute from a MIDI tempo (microseconds a beat), rounded, 1 to 1000.
@@ -745,6 +824,24 @@ impl Run {
         }
     }
 
+    /// The notes still to play that sound together with note `i` on the same key (the other
+    /// hand's, in contrary motion).
+    fn twins(&self, i: usize) -> Vec<usize> {
+        let Some(note) = self.song.notes.get(i) else {
+            return Vec::new();
+        };
+        self.song
+            .notes
+            .iter()
+            .zip(&self.status)
+            .enumerate()
+            .filter(|&(j, (n, s))| {
+                j != i && *s == Status::Coming && n.key == note.key && (n.beat - note.beat).abs() < 0.05
+            })
+            .map(|(j, _)| j)
+            .collect()
+    }
+
     /// The beat of the first note not yet played (waiting).
     fn next_step(&self) -> Option<f64> {
         self.song
@@ -786,6 +883,14 @@ impl Run {
             *s = Status::Hit;
             true
         });
+        // The same key in the other hand at the same time (contrary motion's shared notes):
+        // one key, struck once, plays both.
+        let twins = found.filter(|_| hit).map_or_else(Vec::new, |i| self.twins(i));
+        for &j in &twins {
+            if let Some(s) = self.status.get_mut(j) {
+                *s = Status::Hit;
+            }
+        }
         // On the staff the cursor is a reader's place, not a playhead: on to the next note.
         if hit
             && self.ahead
@@ -806,16 +911,16 @@ impl Run {
                 correct: hit && found == Some(i),
             });
         }
-        if let Some(i) = found.filter(|_| hit)
-            && let Some(n) = self.song.notes.get(i)
-        {
-            let offset_ms = (!self.wait && bpm > 0.0).then(|| (beat - n.beat) * 60_000.0 / bpm);
-            self.hits.push(Hit {
-                note: i,
-                hand: n.hand,
-                offset_ms,
-                velocity,
-            });
+        for i in found.filter(|_| hit).into_iter().chain(twins) {
+            if let Some(n) = self.song.notes.get(i) {
+                let offset_ms = (!self.wait && bpm > 0.0).then(|| (beat - n.beat) * 60_000.0 / bpm);
+                self.hits.push(Hit {
+                    note: i,
+                    hand: n.hand,
+                    offset_ms,
+                    velocity,
+                });
+            }
         }
         if hit {
             self.streak = self.streak.saturating_add(1);
@@ -853,6 +958,7 @@ pub const FLASH_SECS: f64 = 0.35;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fingering::Hands;
 
     fn c_major() -> Song {
         Song::scale(
@@ -1066,6 +1172,118 @@ mod tests {
         assert!((r.beat() - 0.5).abs() < 1e-9, "on again");
         assert!(r.press(62, None, 0.0, 60.0, 0.0), "the next chord, played early");
         assert_eq!(r.best_streak, 3);
+    }
+
+    #[test]
+    fn a_key_is_guessed_from_the_notes() {
+        let scale = |root, kind| Song::scale(Scale { root, kind }, Exercise::default());
+        let guess = |s: &Song| s.guess_key().map(Key::name);
+        assert_eq!(guess(&scale(2, Kind::Major)).as_deref(), Some("D major"));
+        assert_eq!(guess(&scale(5, Kind::Major)).as_deref(), Some("F major"));
+        // Flats where they are fewer: Db major (5 flats), not C# major (7 sharps).
+        assert_eq!(guess(&scale(1, Kind::Major)).as_deref(), Some("Db major"));
+        // The raised 7th tells a minor key from its relative major.
+        assert_eq!(guess(&scale(9, Kind::HarmonicMinor)).as_deref(), Some("A minor"));
+        assert_eq!(guess(&scale(7, Kind::HarmonicMinor)).as_deref(), Some("G minor"));
+        assert_eq!(Song::default().guess_key(), None, "no notes, no key");
+    }
+
+    #[test]
+    fn a_key_set_respells_the_notes() {
+        // Bb as A# in a key with sharps, and back.
+        let mut s = Song {
+            notes: vec![Note {
+                key: 70,
+                hand: Hand::Right,
+                finger: None,
+                beat: 0.0,
+                len: 1.0,
+                velocity: 80,
+                letter: 6,
+            }],
+            ..Song::default()
+        };
+        s.set_key(Some(Key {
+            sharps: 4,
+            minor: false,
+        }));
+        assert_eq!(s.notes[0].name(), "A#");
+        assert_eq!(s.key.map(Key::name).as_deref(), Some("E major"));
+        s.set_key(Some(Key {
+            sharps: -2,
+            minor: false,
+        }));
+        assert_eq!(s.notes[0].name(), "Bb");
+        assert_eq!(Key::all().count(), 30);
+        assert!(Key::all().all(|k| Key::from_name(&k.name()) == Some(k)));
+    }
+
+    #[test]
+    fn a_key_both_hands_play_at_once_is_struck_once() {
+        // Contrary motion: both thumbs start on middle C, and meet on it again at the end.
+        let contrary = || {
+            let s = Scale {
+                root: 0,
+                kind: Kind::Major,
+            };
+            Song::scale(
+                s,
+                Exercise {
+                    hands: Hands::Contrary,
+                    octaves: 1,
+                    per_beat: 1,
+                },
+            )
+        };
+        let shared = |song: &Song| {
+            let mut beats: Vec<f64> = song
+                .notes
+                .iter()
+                .filter(|a| {
+                    song.notes
+                        .iter()
+                        .any(|b| b.hand != a.hand && b.key == a.key && (b.beat - a.beat).abs() < 1e-9)
+                })
+                .map(|n| n.beat)
+                .collect();
+            beats.dedup();
+            beats
+        };
+        let song = contrary();
+        let beats = shared(&song);
+        assert_eq!(beats.first(), Some(&0.0), "{beats:?}");
+        assert!(beats.len() >= 2, "the hands meet again: {beats:?}");
+
+        // Waiting: one C4 plays both hands' notes, and the music moves on.
+        let mut r = Run::new(contrary(), true);
+        r.advance(None, 10.0, 60.0);
+        assert!(r.press(60, None, 0.0, 60.0, 0.0));
+        assert_eq!((r.status(0), r.status(1)), (Status::Hit, Status::Hit));
+        r.advance(None, 0.5, 60.0);
+        assert!((r.beat() - 0.5).abs() < 1e-9, "nothing left to play on beat 0");
+
+        // Played along: every note played once, the shared keys struck once, all on time.
+        let mut r = Run::new(contrary(), false);
+        r.advance(Some(0.0), 0.0, 60.0);
+        let mut chords: Vec<(f64, Vec<u8>)> = Vec::new();
+        for n in &r.song.notes {
+            match chords.last_mut() {
+                Some((b, keys)) if (*b - n.beat).abs() < 1e-9 => {
+                    if !keys.contains(&n.key) {
+                        keys.push(n.key);
+                    }
+                }
+                _ => chords.push((n.beat, vec![n.key])),
+            }
+        }
+        for (beat, keys) in chords {
+            r.advance(Some(beat + COUNT_IN), 0.0, 60.0);
+            for k in keys {
+                r.press(k, None, 0.0, 60.0, 0.0);
+            }
+        }
+        let (hit, all) = r.score();
+        assert_eq!(hit, all);
     }
 
     #[test]

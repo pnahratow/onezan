@@ -135,6 +135,7 @@ impl Feature for SightReading {
         };
         let strip = practice::draw(painter, area, spans, &self.practice, &stage, cx);
         reading_strip(painter, strip, session);
+        lesson_note(painter, area, session.trainer.lesson());
     }
 
     fn windows(&mut self, cx: &mut Cx<'_>) {
@@ -199,6 +200,24 @@ impl SightReading {
         }
     }
 }
+/// In the music's upper left, under the line for what to do: the lesson, and where the hand
+/// is (the five-finger position assumed, so the fingering is known).
+fn lesson_note(painter: &egui::Painter, area: egui::Rect, lesson: &onezan_music::reading::Lesson) {
+    let pal = crate::palette::of_painter(painter);
+    let width = (area.width() * 0.4).clamp(220.0, 380.0);
+    let at = egui::pos2(area.left() + 16.0, area.top() + practice::STAFF_STRIP + 4.0);
+    let title = painter.layout(lesson.name.to_owned(), egui::FontId::proportional(14.0), pal.ink, width);
+    let below = at.y + title.size().y + 4.0;
+    painter.galley(at, title, pal.ink);
+    let about = painter.layout(
+        lesson.hand_position(),
+        egui::FontId::proportional(13.0),
+        pal.weak,
+        width,
+    );
+    painter.galley(egui::pos2(at.x, below), about, pal.weak);
+}
+
 /// While sight reading, below the music: the lesson, each of its notes with how strong it is
 /// (a bar filling up; green when secure), and how many notes were read.
 fn reading_strip(painter: &egui::Painter, strip: egui::Rect, session: &onezan_music::reading::Session) {

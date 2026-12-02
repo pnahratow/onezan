@@ -689,7 +689,7 @@ impl App {
                     *calibration_action = calibration_section(ui, &calibration_state, s.output_delay());
                     ui.add_space(12.0);
                     ui.heading("Appearance");
-                    ui.horizontal(|ui| {
+                    crate::widgets::row(ui, |ui| {
                         for (choice, label) in [
                             (egui::ThemePreference::Dark, "Dark"),
                             (egui::ThemePreference::Light, "Light"),
@@ -811,7 +811,7 @@ impl App {
                     ui.label(RichText::new(n).color(crate::palette::of(ui.visuals().dark_mode).bad));
                     ui.separator();
                 }
-                ui.horizontal(|ui| {
+                crate::widgets::row(ui, |ui| {
                     if ui
                         .button("Rescan")
                         .on_hover_text("Look for instruments again, after installing one")
@@ -832,7 +832,7 @@ impl App {
                 let rows = instrument_rows(scan);
                 let (starred, rest): (Vec<_>, Vec<_>) = rows.iter().partition(|(id, ..)| favorites.contains(id));
                 let mut row = |ui: &mut egui::Ui, (id, text, hover): &(String, RichText, String)| {
-                    ui.horizontal(|ui| {
+                    crate::widgets::row(ui, |ui| {
                         if star(ui, favorites.contains(id)) {
                             toggle_star = Some(id.clone());
                         }
@@ -977,6 +977,7 @@ impl App {
                 egui::vec2(280.0, 24.0),
             );
             ui.spacing_mut().slider_width = 170.0;
+            crate::widgets::controls_line_up(ui);
             let r = ui.put(
                 row,
                 percent_slider(volume, onezan_engine::MAX_PIANO_VOLUME).text("Volume"),
@@ -1286,7 +1287,7 @@ impl App {
     /// them, then its own controls; the score at the end.
     fn controls_row(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        ui.horizontal(|ui| {
+        crate::widgets::row(ui, |ui| {
             ui.set_min_width(ui.available_width());
             self.with_feature(&ctx, |f, cx| {
                 if let Some(p) = f.practice() {
@@ -1296,10 +1297,14 @@ impl App {
                     }
                 }
                 if let Some(view) = f.view() {
-                    ui.selectable_value(view, View::Falling, "Falling notes")
-                        .on_hover_text("The notes fall onto the keys");
-                    ui.selectable_value(view, View::Staff, "Staff")
-                        .on_hover_text("The notes in music notation, a page at a time");
+                    crate::widgets::segmented(
+                        ui,
+                        view,
+                        &[
+                            (View::Falling, "Falling notes", "The notes fall onto the keys"),
+                            (View::Staff, "Staff", "The notes in music notation, a page at a time"),
+                        ],
+                    );
                     ui.separator();
                 }
                 if let Some(p) = f.practice_mut() {
@@ -1528,7 +1533,7 @@ fn skipped_bundles(
     ui.label(RichText::new("Skipped").strong())
         .on_hover_text("These crashed onezan while it looked at them, so they are left out");
     for (bundle, _) in skipped {
-        ui.horizontal(|ui| {
+        crate::widgets::row(ui, |ui| {
             let name = bundle.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
             ui.label(RichText::new(name).weak())
                 .on_hover_text(format!("{}\nIt crashed onezan while it was scanned.", bundle.display()));
@@ -1703,7 +1708,7 @@ fn calibration_section(
     if let Some(note) = state.note {
         ui.label(RichText::new(note).color(crate::palette::of(ui.visuals().dark_mode).bad));
     }
-    ui.horizontal(|ui| {
+    crate::widgets::row(ui, |ui| {
         if ui
             .button("Calibrate")
             .on_hover_text(format!(
@@ -1914,6 +1919,7 @@ fn metronome_options(ui: &mut egui::Ui, m: &Metronome) {
         .num_columns(2)
         .spacing([16.0, 10.0])
         .show(ui, |ui| {
+            crate::widgets::controls_line_up(ui);
             ui.label("Volume");
             let mut volume = m.volume();
             let r = ui.add(percent_slider(&mut volume, 1.0));
@@ -1926,7 +1932,7 @@ fn metronome_options(ui: &mut egui::Ui, m: &Metronome) {
             ui.end_row();
 
             ui.label("Sound");
-            ui.horizontal(|ui| {
+            crate::widgets::row(ui, |ui| {
                 let mut click = m.click();
                 for c in Click::ALL {
                     if ui.radio_value(&mut click, c, c.name()).clicked() {

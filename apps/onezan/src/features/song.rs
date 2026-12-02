@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::practice::{self, Practice, Stage};
 use super::{Cx, Feature, Press, View};
 use onezan_music::fingering::{Exercise, Preview};
-use onezan_music::song::{Run, Song};
+use onezan_music::song::{Key, Run, Song};
 
 #[derive(Default)]
 pub struct SongFeature {
@@ -24,6 +24,11 @@ pub struct SongFeature {
     picking: Option<mpsc::Receiver<Option<PathBuf>>>,
     /// The song's key shows its scale's fingering on the keys.
     show_key: bool,
+    /// Which key the song is written in: the file's, guessed from the notes, or chosen.
+    key: KeyChoice,
+    /// The key the file gives, and the one its notes suggest, for the choice.
+    file_key: Option<Key>,
+    guessed: Option<Key>,
     practice: Practice,
     view: View,
     bpm: u32,
@@ -44,6 +49,39 @@ struct Saved {
     play: bool,
     silent: bool,
     show_key: bool,
+    /// "guess", or a key's name ("Bb major"); none: the file's key, else the guess.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+}
+
+/// Which key a song is written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum KeyChoice {
+    /// The file's key signature; a guess when it gives none.
+    #[default]
+    File,
+    /// Guessed from the notes.
+    Guess,
+    /// Chosen by the player.
+    Set(Key),
+}
+
+impl KeyChoice {
+    fn from_saved(saved: Option<&str>) -> Self {
+        match saved {
+            Some("guess") => Self::Guess,
+            Some(name) => Key::from_name(name).map_or(Self::File, Self::Set),
+            None => Self::File,
+        }
+    }
+
+    fn saved(self) -> Option<String> {
+        match self {
+            Self::File => None,
+            Self::Guess => Some("guess".to_owned()),
+            Self::Set(k) => Some(k.name()),
+        }
+    }
 }
 
 impl Feature for SongFeature {
@@ -68,6 +106,7 @@ impl Feature for SongFeature {
             play: old.play_notes,
             silent: old.notes_silent,
             show_key: false,
+            key: None,
         });
         if let Some(path) = s.path {
             match read_song(&path) {
@@ -75,7 +114,7 @@ impl Feature for SongFeature {
                     // From before sections: the key was shown when its scale was.
                     let legacy = saved.is_none() && song.key.map(|k| Preview::Scale(k.scale()).name()) == old.scale;
                     self.show_key = s.show_key || legacy;
-                    self.song = Some((song, path));
+                    self.take_song(song, path, KeyChoice::from_saved(s.key.as_deref()));
                 }
                 Err(e) => self.note = Some(e),
             }
@@ -96,6 +135,7 @@ impl Feature for SongFeature {
             play: self.practice.play,
             silent: self.practice.silent,
             show_key: self.show_key,
+            key: self.key.saved(),
         })
     }
 
@@ -122,13 +162,14 @@ impl Feature for SongFeature {
         if let Some((song, path)) = &self.song {
             ui.label(RichText::new(format!("Song: {}", song.name)).strong())
                 .on_hover_text(path.display().to_string());
-            // The key, when the file says (notation programs write it; recordings often not). A
-            // click shows its scale's fingering on the keys, another click none.
-            if let Some(k) = song.key {
-                crate::widgets::toggle(ui, &mut self.show_key, k.name()).on_hover_text(
-                    "The key the file gives (its first key signature). Click to show its scale's fingering on \
-                     the keys; again for none.",
-                );
+            let shown = song.key;
+            if let Some(choice) = self.key_menu(ui, shown) {
+                self.key = choice;
+                self.write_key();
+            }
+            if shown.is_some() {
+                crate::widgets::toggle(ui, &mut self.show_key, "Fingering")
+                    .on_hover_text("The key's scale with its fingering on the keys");
             }
             let mut heard = !self.practice.silent;
             if ui
@@ -223,7 +264,7 @@ impl Feature for SongFeature {
                     self.bpm = bpm;
                 }
                 self.show_key = false;
-                self.song = Some((song, path));
+                self.take_song(song, path, KeyChoice::File);
                 self.note = None;
                 true
             }
@@ -236,6 +277,69 @@ impl Feature for SongFeature {
 }
 
 impl SongFeature {
+    /// Shows `song`, written in the key `choice` gives.
+    fn take_song(&mut self, song: Song, path: PathBuf, choice: KeyChoice) {
+        self.file_key = song.key;
+        self.guessed = song.guess_key();
+        self.key = choice;
+        self.song = Some((song, path));
+        self.write_key();
+    }
+
+    /// Writes the song in the key chosen: the signature on the staff, the notes spelled by it.
+    fn write_key(&mut self) {
+        let key = match self.key {
+            KeyChoice::File => self.file_key.or(self.guessed),
+            KeyChoice::Guess => self.guessed,
+            KeyChoice::Set(k) => Some(k),
+        };
+        if let Some((song, _)) = &mut self.song {
+            song.set_key(key);
+        }
+    }
+
+    /// The key menu: the file's key, the guess, or any key. Returns the choice made.
+    fn key_menu(&self, ui: &mut egui::Ui, shown: Option<Key>) -> Option<KeyChoice> {
+        let mut picked = None;
+        let name = shown.map_or_else(|| "none".to_owned(), Key::name);
+        egui::ComboBox::from_id_salt("song key")
+            .selected_text(format!("Key: {name}"))
+            .show_ui(ui, |ui| {
+                if let Some(k) = self.file_key {
+                    let r = ui.selectable_label(self.key == KeyChoice::File, format!("{} (the file's)", k.name()));
+                    if r.clicked() {
+                        picked = Some(KeyChoice::File);
+                    }
+                }
+                if let Some(k) = self.guessed {
+                    // Without a key in the file, its default is the guess.
+                    let current =
+                        self.key == KeyChoice::Guess || (self.key == KeyChoice::File && self.file_key.is_none());
+                    if ui
+                        .selectable_label(current, format!("{} (guessed)", k.name()))
+                        .clicked()
+                    {
+                        picked = Some(KeyChoice::Guess);
+                    }
+                }
+                ui.separator();
+                // The keys with fewest accidentals first: C, G, F, D, Bb, ...; majors, then minors.
+                let mut keys: Vec<Key> = Key::all().collect();
+                keys.sort_by_key(|k| (k.minor, k.sharps.unsigned_abs(), k.sharps < 0));
+                for k in keys {
+                    if ui.selectable_label(self.key == KeyChoice::Set(k), k.name()).clicked() {
+                        picked = Some(KeyChoice::Set(k));
+                    }
+                }
+            })
+            .response
+            .on_hover_text(
+                "The key the song is written in: its key signature on the staff, and how its notes are \
+                 spelled. The file's, when it gives one; else guessed from the notes; or any key.",
+            );
+        picked
+    }
+
     /// Asks for a song in the system's file dialog, on a thread of its own so the window keeps
     /// drawing; [`Feature::tick`] receives the answer.
     fn pick(&mut self, ctx: &egui::Context) {

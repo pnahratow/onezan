@@ -713,7 +713,9 @@ the keyboard shows no scale, and the scale and song controls are hidden.
   position, mostly steps, some skips, a motif now and then, ending on the key note), never one
   of the last 50 again. 70% come from the current lesson, the rest from earlier ones with the
   most to review. Weak and due notes are picked more; a note just come in appears at least twice
-  until it has three attempts.
+  until it has three attempts. In a five-finger position lesson the first note shows its finger
+  (as exam tests print it) until that note is secure; the rest follow from the position, which
+  the music's upper left names (`Lesson::hand_position`). Beyond one position, no fingering.
 - **The session** (`Session`): two phrases on the page, a line each; a new one is added as one
   starts, and finished ones go two at a time, so the lines keep their places (half-page turns).
   A phrase is judged when the player moves past it, its attempts recorded in the practice

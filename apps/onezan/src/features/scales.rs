@@ -145,6 +145,12 @@ impl Feature for Scales {
 
     fn tick(&mut self, cx: &mut Cx<'_>, presses: &[Press]) {
         self.follow_mode(cx);
+        if self.arm(cx, presses) {
+            // Started by the scale's first key: that key plays the first note.
+            if let Some(run) = self.practice.run.as_mut() {
+                run.start_now();
+            }
+        }
         // The scale's I chord, newly played, starts a run as Space does (not during one).
         let tonic = match self.preview {
             Preview::Scale(s) => s.is_tonic_chord(&cx.held),
@@ -249,6 +255,34 @@ impl Scales {
 
     /// Once a run is played through: played along with the metronome, it is recorded, and a
     /// clean one moves the metronome up the ladder (see `ladder`).
+    /// Waiting, the scale is always ready to play, as in sight reading: a run starts by itself,
+    /// and once one is played through (its results showing), the scale's first key starts the
+    /// next. Returns whether that key started it.
+    fn arm(&mut self, cx: &mut Cx<'_>, presses: &[Press]) -> bool {
+        let Preview::Scale(s) = self.preview else { return false };
+        if !cx.shown || !self.practice.wait {
+            return false;
+        }
+        match &self.practice.run {
+            None => {
+                super::toggle_run(self, cx);
+                false
+            }
+            Some(run) if run.finished() => {
+                let song = Song::scale(s, self.exercise);
+                let first = song.notes.first().map(|n| n.beat);
+                let starts = presses
+                    .iter()
+                    .any(|p| song.notes.iter().any(|n| Some(n.beat) == first && n.key == p.key));
+                if starts {
+                    super::toggle_run(self, cx);
+                }
+                starts
+            }
+            Some(_) => false,
+        }
+    }
+
     fn judge(&mut self, cx: &Cx<'_>) {
         let bpm = cx.metronome.as_ref().map(|m| m.bpm());
         let exercise = self.exercise;
@@ -312,7 +346,7 @@ impl Scales {
         let kept = cx.recorder.is_some();
         let close = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("scales"), builder, |ui, _| {
             egui::CentralPanel::default().show(ui, |ui| {
-                ui.horizontal(|ui| {
+                crate::widgets::row(ui, |ui| {
                     ui.label("Order");
                     for o in ScaleOrder::ALL {
                         if ui.add(egui::Button::new(o.name()).selected(*order == o)).clicked() {
@@ -321,7 +355,7 @@ impl Scales {
                     }
                 });
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
+                crate::widgets::row(ui, |ui| {
                     if ui
                         .add_enabled(*preview != Preview::Off, egui::Button::new("No scale"))
                         .clicked()

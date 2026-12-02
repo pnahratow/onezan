@@ -68,6 +68,16 @@ play; a song's key button showing its fingering; Edit instrument during a scale 
 | Space: starts and stops the run in a feature with runs; the metronome in free play and behind the editor | | |
 | Settings from before (0.2 or an earlier 0.3 build): every feature starts as it was left | ✓ | |
 
+### Waiting scales, shared keys, a song's key (branch `polish-0.3`, 2026-12-02)
+
+| Check | Linux | Windows |
+|---|---|---|
+| Learn scales, Wait for me on: the scale is ready at once, no Start needed; after the results, the scale's first key starts the next run (and plays its first note) | | |
+| Contrary motion: middle C struck once counts for both hands, at the start and where the hands meet again; the score is n of n with every note played once | | |
+| Learn a song, a file without a key signature: the key is guessed (the menu says "guessed"); with one, the file's key | | |
+| Sight reading, upper left: the lesson and its hand position (thumb and little finger named for position lessons, "no fingering is given" beyond one), changing as lessons change | | |
+| Choosing another key: the staff's signature changes and the notes are spelled by it; the choice is kept at the next start; opening another song goes back to the file's key | | |
+
 ### The sight-reading trainer (branch `polish-0.3`, 2026-12-02)
 
 Seen on Linux by clicking keys with the mouse (xdotool), from an empty history to F4 coming in:

@@ -303,6 +303,53 @@ pub struct Item {
     pub from_key: bool,
 }
 
+/// A note's name, from its diatonic position (C4 = 28) and alteration: "F#4", "Bb3".
+fn note_name(diatonic: i32, alter: i8) -> String {
+    let letter = usize::try_from(diatonic.rem_euclid(7))
+        .ok()
+        .and_then(|l| LETTERS.get(l))
+        .copied()
+        .unwrap_or("?");
+    let sign = match alter {
+        1 => "#",
+        -1 => "b",
+        2 => "##",
+        -2 => "bb",
+        _ => "",
+    };
+    format!("{letter}{sign}{}", diatonic.div_euclid(7))
+}
+
+impl Lesson {
+    /// What the hand does in this lesson, for the player (under the lesson's name, which says
+    /// the hand): the five-finger position it stays
+    /// in (assumed: the music never says), or that it moves and the fingering is the player's.
+    #[must_use]
+    pub fn hand_position(&self) -> String {
+        let Some(thumb) = self.thumb else {
+            return "Beyond one position: the hand moves with the music, so no fingering is given. Use \
+                    what is comfortable."
+                .to_owned();
+        };
+        let little = match self.hand {
+            Hand::Right => thumb.saturating_add(4),
+            Hand::Left => thumb.saturating_sub(4),
+        };
+        // A note's alteration as the lesson plays it (none if it does not).
+        let name = |d: i32| {
+            let alter = self.notes.iter().find(|n| n.0 == d).map_or(0, |n| n.1);
+            note_name(d, alter)
+        };
+        format!(
+            "A five-finger position: thumb on {}, little finger on {}, one finger for \
+             each key between. The hand stays there for the whole lesson, so each note keeps its \
+             finger. A phrase's first note shows it, until you know the note.",
+            name(thumb),
+            name(little),
+        )
+    }
+}
+
 /// The natural pitch class of each letter, C to B.
 const NATURAL_PC: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
 const LETTERS: [&str; 7] = ["C", "D", "E", "F", "G", "A", "B"];
@@ -326,15 +373,7 @@ impl Item {
     /// Its name: "F#4", "Bb3".
     #[must_use]
     pub fn name(self) -> String {
-        let letter = LETTERS.get(self.letter()).copied().unwrap_or("?");
-        let sign = match self.alter {
-            1 => "#",
-            -1 => "b",
-            2 => "##",
-            -2 => "bb",
-            _ => "",
-        };
-        format!("{letter}{sign}{}", self.diatonic.div_euclid(7))
+        note_name(self.diatonic, self.alter)
     }
 
     fn letter(self) -> usize {
@@ -778,7 +817,10 @@ impl Trainer {
             .map(|(i, it)| Note {
                 key: it.key(),
                 hand: lesson.hand,
-                finger: (i == 0).then(|| finger(lesson, it.diatonic)).flatten(),
+                // The first note's finger, until the note is known.
+                finger: (i == 0 && self.stats.get(&it.id()).is_none_or(|s| !s.secure()))
+                    .then(|| finger(lesson, it.diatonic))
+                    .flatten(),
                 beat: beat + f64::from(u32::try_from(i).unwrap_or(0)),
                 len: 1.0,
                 velocity: 80,
@@ -1306,6 +1348,22 @@ fn summary(attempts: &[Attempt]) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_lesson_says_where_the_hand_stays() {
+        let about = |name: &str| LESSONS.iter().find(|l| l.name == name).unwrap().hand_position();
+        let right_c = about("Right hand, C position");
+        assert!(right_c.contains("thumb on C4, little finger on G4"), "{right_c}");
+        let left_c = about("Left hand, C position");
+        assert!(left_c.contains("thumb on G3, little finger on C3"), "{left_c}");
+        let left_f = about("Left hand, F position");
+        assert!(left_f.contains("thumb on C4, little finger on F3"), "{left_f}");
+        assert!(about("Right hand, the treble staff").contains("no fingering"));
+        // Every lesson with a position: its five keys are in the lesson.
+        for l in LESSONS.iter().filter(|l| l.thumb.is_some()) {
+            assert!(l.hand_position().contains("five-finger"), "{}", l.name);
+        }
+    }
+
     fn attempt(item: Item, phrase: i64, correct: bool, ms: f64) -> Attempt {
         Attempt {
             t_ms: 1_000,
@@ -1490,6 +1548,31 @@ mod tests {
             assert_ne!(p, last);
             last = p;
         }
+    }
+
+    #[test]
+    fn a_known_note_starts_a_phrase_without_its_finger() {
+        let lesson = &LESSONS[0];
+        let known: Vec<Item> = Trainer::items(lesson, 3);
+        let mut history = Vec::new();
+        for phrase in 1..=6 {
+            for it in &known {
+                history.push(attempt(*it, phrase, true, 700.0));
+            }
+        }
+        let mut t = Trainer::new(&history, 0, 1);
+        let mut without = 0;
+        for _ in 0..100 {
+            let p = t.next_phrase(0.0, 0);
+            let first = p.items[0];
+            if known.contains(&first) {
+                assert_eq!(p.notes[0].finger, None, "{} is known", first.name());
+                without += 1;
+            } else {
+                assert!(p.notes[0].finger.is_some(), "{} is new", first.name());
+            }
+        }
+        assert!(without > 0, "phrases start on a known note");
     }
 
     #[test]
