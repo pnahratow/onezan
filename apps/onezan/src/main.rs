@@ -21,6 +21,7 @@ mod keyboard;
 mod known_plugins;
 mod ladder;
 mod last_error;
+mod palette;
 mod piano;
 mod plugins;
 mod progress;

@@ -665,6 +665,7 @@ impl App {
     }
 
     fn bar(&mut self, ui: &mut egui::Ui) {
+        let pal = crate::palette::of(ui.visuals().dark_mode);
         let (notes_label, running) = (self.mode_label(), self.running());
         let (session, midi, keys, preview) = (self.session.as_ref(), &self.midi, &self.keys, self.preview);
         let lists = &mut self.menus;
@@ -698,9 +699,9 @@ impl App {
 
                 let midi = midi.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 let (text, dot) = match &midi {
-                    MidiState::Connected(p) => (p.clone(), Color32::from_rgb(34, 197, 94)),
+                    MidiState::Connected(p) => (p.clone(), pal.good),
                     MidiState::Waiting => ("plug in a keyboard".to_string(), Color32::GRAY),
-                    MidiState::Failed(e) => (e.clone(), Color32::from_rgb(239, 68, 68)),
+                    MidiState::Failed(e) => (e.clone(), pal.bad),
                 };
                 let connected = match &midi {
                     MidiState::Connected(p) => Some(p.as_str()),
@@ -721,11 +722,7 @@ impl App {
                 }
                 // Always there, lit while the pedal is down: the layout does not move. A click
                 // presses or releases it.
-                let pedal = if keys.sustain() {
-                    Color32::from_rgb(251, 191, 36)
-                } else {
-                    Color32::from_gray(70)
-                };
+                let pedal = if keys.sustain() { pal.fair } else { pal.track };
                 pedal_clicked = pedal_item(ui, pedal);
                 // What onezan is for now, chosen from its main features.
                 let current = match (notes_view, free) {
@@ -971,7 +968,7 @@ impl App {
         let close = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("instruments"), builder, |ui, _| {
             egui::CentralPanel::default().show(ui, |ui| {
                 if let Some(n) = &note {
-                    ui.label(RichText::new(n).color(Color32::from_rgb(239, 68, 68)));
+                    ui.label(RichText::new(n).color(crate::palette::of(ui.visuals().dark_mode).bad));
                     ui.separator();
                 }
                 ui.horizontal(|ui| {
@@ -1191,7 +1188,7 @@ impl App {
         }
         ui.centered_and_justified(|ui| match (&self.session, &self.error) {
             (_, Some(e)) => {
-                ui.label(RichText::new(e).color(Color32::from_rgb(239, 68, 68)));
+                ui.label(RichText::new(e).color(crate::palette::of(ui.visuals().dark_mode).bad));
             }
             (Some(s), None) => {
                 let name = s.section("plugin").map_or("", |p| p.short.as_str());
@@ -1853,14 +1850,15 @@ impl App {
             .as_ref()
             .map_or_else(Vec::new, |(r, range)| keyboard::key_spans(*r, range.clone()));
         let run = self.notes.run.as_ref();
+        let pal = crate::palette::of_painter(&painter);
         let Some(song) = run.map(|r| Cow::Borrowed(&r.song)).or_else(|| self.falling_song()) else {
-            painter.rect_filled(area, 0.0, waterfall::BACKGROUND);
+            painter.rect_filled(area, 0.0, pal.paper);
             painter.text(
                 area.center(),
                 egui::Align2::CENTER_CENTER,
                 "Open a song: a MIDI file, or drop one here",
                 egui::FontId::proportional(18.0),
-                Color32::from_gray(170),
+                pal.weak,
             );
             return;
         };
@@ -1883,7 +1881,7 @@ impl App {
                 egui::Align2::CENTER_CENTER,
                 text,
                 egui::FontId::proportional(if staff { size.min(24.0) } else { size }),
-                Color32::from_gray(230),
+                pal.ink,
             );
         };
         // A scale starts with Space or by playing its I chord.
@@ -1938,18 +1936,19 @@ impl App {
             (None, Preview::Scale(s)) => s.key_signature(),
             (None, Preview::Off) => 0,
         };
+        let pal = crate::palette::of_painter(painter);
         let colours = crate::staff::Colours {
-            paper: waterfall::BACKGROUND,
-            ink: Color32::from_gray(225),
-            lines: Color32::from_gray(150),
-            cursor: Color32::from_rgb(96, 165, 250),
-            hit: Color32::from_rgb(74, 222, 128),
-            retry: Color32::from_rgb(251, 191, 36),
-            missed: Color32::from_rgb(239, 68, 68),
+            paper: pal.paper,
+            ink: pal.ink,
+            lines: pal.lines,
+            cursor: pal.cursor,
+            hit: pal.good,
+            retry: pal.fair,
+            missed: pal.bad,
         };
         // A strip at the top for what to do, clear of the music; reading, one at the
         // bottom for how the notes are going.
-        painter.rect_filled(area, 0.0, waterfall::BACKGROUND);
+        painter.rect_filled(area, 0.0, pal.paper);
         let bottom = if self.notes.reading.is_some() {
             READING_STRIP
         } else {
@@ -2105,7 +2104,7 @@ impl App {
             .on_hover_text("A MIDI file (.mid); or drop one on the window")
             .clicked();
         if let Some(note) = &self.notes.song_note {
-            ui.label(RichText::new(note).color(Color32::from_rgb(239, 68, 68)));
+            ui.label(RichText::new(note).color(crate::palette::of(ui.visuals().dark_mode).bad));
         } else if self.notes.song.is_none() && self.notes.run.is_none() {
             ui.label(RichText::new("or drop a MIDI file here").weak());
         }
@@ -2123,7 +2122,8 @@ const READING_STRIP: f32 = 64.0;
 /// (a bar filling up; green when secure), and how many notes were read.
 fn reading_strip(painter: &egui::Painter, strip: egui::Rect, session: &crate::reading::Session) {
     let t = &session.trainer;
-    let weak = Color32::from_gray(150);
+    let pal = crate::palette::of_painter(painter);
+    let weak = pal.weak;
     let left = strip.left() + 16.0;
     let top = strip.top() + 6.0;
     painter.text(
@@ -2131,7 +2131,7 @@ fn reading_strip(painter: &egui::Painter, strip: egui::Rect, session: &crate::re
         egui::Align2::LEFT_TOP,
         t.lesson().name,
         egui::FontId::proportional(15.0),
-        Color32::from_gray(230),
+        pal.ink,
     );
     painter.text(
         egui::pos2(strip.right() - 16.0, top),
@@ -2143,19 +2143,15 @@ fn reading_strip(painter: &egui::Painter, strip: egui::Rect, session: &crate::re
     let mut x = left;
     let y = top + 24.0;
     for (item, strength, secure) in t.current_items() {
-        let name = painter.layout_no_wrap(item.name(), egui::FontId::proportional(14.0), Color32::from_gray(220));
+        let name = painter.layout_no_wrap(item.name(), egui::FontId::proportional(14.0), pal.ink);
         let w = name.size().x.max(26.0);
-        painter.galley(egui::pos2(x, y), name, Color32::from_gray(220));
+        painter.galley(egui::pos2(x, y), name, pal.ink);
         let bar = egui::Rect::from_min_size(egui::pos2(x, y + 19.0), egui::vec2(w, 4.0));
-        painter.rect_filled(bar, 2.0, Color32::from_gray(60));
+        painter.rect_filled(bar, 2.0, pal.track);
         #[expect(clippy::cast_possible_truncation, reason = "0 to 1")]
         #[expect(clippy::as_conversions, reason = "no as-free f64 to f32 conversion")]
         let filled = (strength.clamp(0.0, 1.0) as f32) * w;
-        let fill = if secure {
-            Color32::from_rgb(74, 222, 128)
-        } else {
-            Color32::from_rgb(96, 165, 250)
-        };
+        let fill = if secure { pal.good } else { pal.cursor };
         painter.rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(filled, 4.0)), 2.0, fill);
         x += w + 14.0;
     }
@@ -2485,18 +2481,12 @@ impl TapTempo {
     }
 }
 
-/// The bar's switch between the instrument and the falling notes: filled in the accent colour,
-/// with an icon for where it leads (falling notes, or an instrument's sliders), so it stands
-/// out from the other buttons.
-const GOOD: Color32 = Color32::from_rgb(74, 222, 128);
-const FAIR: Color32 = Color32::from_rgb(250, 204, 21);
-const POOR: Color32 = Color32::from_rgb(239, 68, 68);
-
-const fn grade_colour(g: waterfall::Grade) -> Color32 {
+/// A grade's colour in the palette `pal`.
+const fn grade_colour(pal: &crate::palette::Palette, g: waterfall::Grade) -> Color32 {
     match g {
-        waterfall::Grade::Good => GOOD,
-        waterfall::Grade::Fair => FAIR,
-        waterfall::Grade::Poor => POOR,
+        waterfall::Grade::Good => pal.good,
+        waterfall::Grade::Fair => pal.fair,
+        waterfall::Grade::Poor => pal.bad,
     }
 }
 
@@ -2509,11 +2499,12 @@ fn results_card(painter: &egui::Painter, area: egui::Rect, run: &Run, again: &st
     let width = (area.width() - 32.0).min(560.0);
     let height = 30.0f32.mul_add(rows, 168.0).min(area.height() - 8.0);
     let card = egui::Rect::from_center_size(area.center(), egui::vec2(width, height));
-    painter.rect_filled(card, 12.0, Color32::from_rgba_unmultiplied(14, 14, 20, 238));
+    let pal = crate::palette::of_painter(painter);
+    painter.rect_filled(card, 12.0, pal.card);
     painter.rect_stroke(
         card,
         12.0,
-        egui::Stroke::new(1.0, Color32::from_gray(70)),
+        egui::Stroke::new(1.0, pal.card_edge),
         egui::StrokeKind::Inside,
     );
     let centre = |y: f32, text: String, size: f32, colour: Color32| {
@@ -2533,9 +2524,9 @@ fn results_card(painter: &egui::Painter, area: egui::Rect, run: &Run, again: &st
         for i in 0..max {
             let x = (f32::from(i) - f32::from(max - 1) / 2.0).mul_add(36.0, card.center().x);
             let (star, colour) = if i < earned {
-                ("★", Color32::from_rgb(250, 204, 21))
+                ("★", pal.star)
             } else {
-                ("☆", Color32::from_gray(90))
+                ("☆", pal.weak)
             };
             painter.text(
                 egui::pos2(x, y),
@@ -2549,15 +2540,10 @@ fn results_card(painter: &egui::Painter, area: egui::Rect, run: &Run, again: &st
     }
     let (played, notes) = (e.played, e.notes);
     let how = if run.wait { "played" } else { "on time" };
-    centre(
-        y,
-        format!("{played} of {notes} notes {how}"),
-        18.0,
-        Color32::from_gray(235),
-    );
+    centre(y, format!("{played} of {notes} notes {how}"), 18.0, pal.ink);
     y += 24.0;
     if let Some(v) = run.verdict.as_deref().filter(|v| !v.is_empty()) {
-        centre(y, v.to_owned(), 15.0, Color32::from_gray(190));
+        centre(y, v.to_owned(), 15.0, pal.weak);
         y += 22.0;
     }
     y += 8.0;
@@ -2573,7 +2559,7 @@ fn results_card(painter: &egui::Painter, area: egui::Rect, run: &Run, again: &st
         y,
         format!("best streak {}  ·  {again}: again", run.best_streak),
         14.0,
-        Color32::from_gray(160),
+        pal.weak,
     );
 }
 
@@ -2582,12 +2568,13 @@ fn results_card(painter: &egui::Painter, area: egui::Rect, run: &Run, again: &st
 /// colour.
 fn gauge_row(painter: &egui::Painter, g: &waterfall::Gauge, y: f32, (left, right): (f32, f32)) {
     let track = egui::Rangef::new(left + 150.0, right - 110.0);
+    let pal = crate::palette::of_painter(painter);
     painter.text(
         egui::pos2(left, y),
         egui::Align2::LEFT_CENTER,
         g.label,
         egui::FontId::proportional(14.0),
-        Color32::from_gray(200),
+        pal.ink,
     );
     let x_of = |v: f64| {
         #[expect(clippy::cast_possible_truncation, reason = "a fraction of a gauge, small")]
@@ -2603,7 +2590,11 @@ fn gauge_row(painter: &egui::Painter, g: &waterfall::Gauge, y: f32, (left, right
         let r = egui::Rect::from_x_y_ranges(x_of(from)..=x_of(to), (y - 4.0)..=(y + 4.0));
         painter.rect_filled(r, 2.0, colour.gamma_multiply(0.35));
     };
-    let zones = [(0.0, g.good, GOOD), (g.good, g.fair, FAIR), (g.fair, g.max, POOR)];
+    let zones = [
+        (0.0, g.good, pal.good),
+        (g.good, g.fair, pal.fair),
+        (g.fair, g.max, pal.bad),
+    ];
     for (from, to, colour) in zones {
         zone(from, to, colour);
         if g.centred {
@@ -2611,16 +2602,12 @@ fn gauge_row(painter: &egui::Painter, g: &waterfall::Gauge, y: f32, (left, right
         }
     }
     if g.centred {
-        painter.vline(
-            track.center(),
-            (y - 8.0)..=(y + 8.0),
-            egui::Stroke::new(1.0, Color32::from_gray(150)),
-        );
+        painter.vline(track.center(), (y - 8.0)..=(y + 8.0), egui::Stroke::new(1.0, pal.lines));
     }
-    let colour = grade_colour(g.grade());
+    let colour = grade_colour(pal, g.grade());
     let x = x_of(g.value);
     painter.circle_filled(egui::pos2(x, y), 6.0, colour);
-    painter.circle_stroke(egui::pos2(x, y), 6.0, egui::Stroke::new(1.5, Color32::from_gray(20)));
+    painter.circle_stroke(egui::pos2(x, y), 6.0, egui::Stroke::new(1.5, pal.paper));
     painter.text(
         egui::pos2(right, y),
         egui::Align2::RIGHT_CENTER,
@@ -2665,7 +2652,7 @@ fn calibration_section(
         describe(state.offset_ms)
     });
     if let Some(note) = state.note {
-        ui.label(RichText::new(note).color(Color32::from_rgb(239, 68, 68)));
+        ui.label(RichText::new(note).color(crate::palette::of(ui.visuals().dark_mode).bad));
     }
     ui.horizontal(|ui| {
         if ui
@@ -2977,7 +2964,7 @@ impl ScaleOrder {
 fn star(ui: &mut egui::Ui, is_fav: bool) -> bool {
     let (text, tip) = if is_fav {
         (
-            RichText::new("★").color(Color32::from_rgb(250, 204, 21)),
+            RichText::new("★").color(crate::palette::of(ui.visuals().dark_mode).star),
             "Remove from favorites",
         )
     } else {
@@ -3150,12 +3137,22 @@ fn style_buttons(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| {
         style.spacing.button_padding = egui::vec2(10.0, 4.0);
         let dark = style.visuals.dark_mode;
+        if !dark {
+            crate::palette::paper_widgets(&mut style.visuals);
+        }
         let w = &mut style.visuals.widgets;
         let gray = Color32::from_gray;
+        let rgb = Color32::from_rgb;
         let (fill, edge, hover_fill, hover_edge, press_fill) = if dark {
             (gray(64), gray(112), gray(80), gray(150), gray(46))
         } else {
-            (gray(232), gray(150), gray(244), gray(110), gray(212))
+            (
+                rgb(228, 221, 207),
+                rgb(160, 150, 135),
+                rgb(238, 232, 221),
+                rgb(122, 112, 99),
+                rgb(214, 205, 189),
+            )
         };
         w.inactive.weak_bg_fill = fill;
         w.inactive.bg_stroke = egui::Stroke::new(1.0, edge);
@@ -3259,7 +3256,7 @@ fn midi_menu(
 /// The audio menu: automatic, or one of `outputs`, grouped by audio system.
 fn output_menu(ui: &mut egui::Ui, outputs: &[Output], session: &Session, note: Option<&str>, pick: &mut Option<Pick>) {
     if let Some(n) = note {
-        ui.label(RichText::new(n).color(Color32::from_rgb(239, 68, 68)));
+        ui.label(RichText::new(n).color(crate::palette::of(ui.visuals().dark_mode).bad));
         ui.separator();
     }
     let chosen = session.chosen_output();

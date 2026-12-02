@@ -5,9 +5,18 @@
 use crate::reading::{BOX_MINUTES, CURRENT_SHARE, Day, ItemRow, RECENT, Report, SECURE_MIN, SECURE_RIGHT, SECURE_SECS};
 use egui::{Color32, RichText, Ui};
 
-const GOOD: Color32 = Color32::from_rgb(74, 222, 128);
-const SHORT: Color32 = Color32::from_rgb(251, 191, 36);
-const BAR: Color32 = Color32::from_rgb(96, 165, 250);
+/// The theme's colours ([`crate::palette`]): a rule met, short of, and the bars.
+fn good(ui: &Ui) -> Color32 {
+    crate::palette::of(ui.visuals().dark_mode).good
+}
+
+fn short(ui: &Ui) -> Color32 {
+    crate::palette::of(ui.visuals().dark_mode).fair
+}
+
+fn accent(ui: &Ui) -> Color32 {
+    crate::palette::of(ui.visuals().dark_mode).cursor
+}
 
 /// The window's contents, at `now_ms`.
 pub fn show(ui: &mut Ui, report: &Report, days: &[Day], now_ms: i64) {
@@ -82,7 +91,7 @@ fn next_step(ui: &mut Ui, r: &Report) {
     for i in waiting {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(format!("  {}", i.name)).strong());
-            ui.label(RichText::new(short_of(i).join(", ")).color(SHORT));
+            ui.label(RichText::new(short_of(i).join(", ")).color(short(ui)));
         });
     }
 }
@@ -154,17 +163,17 @@ fn notes(ui: &mut Ui, id: &str, rows: &[&ItemRow]) {
             let name = ui.label(RichText::new(&i.name).strong());
             name.on_hover_text(format!("{} ({:?} clef)", i.lesson, i.clef));
             let tries = format!("{}", i.counted);
-            ui.label(met(tries, i.counted >= SECURE_MIN))
+            ui.label(met(ui, tries, i.counted >= SECURE_MIN))
                 .on_hover_text(format!("{} all told", i.tries));
             ui.label(i.right.map_or_else(
                 || RichText::new("–").weak(),
-                |r| met(format!("{:.0}%", r * 100.0), r >= SECURE_RIGHT),
+                |r| met(ui, format!("{:.0}%", r * 100.0), r >= SECURE_RIGHT),
             ));
             ui.label(i.median_secs.map_or_else(
                 || RichText::new("–").weak(),
-                |s| met(format!("{s:.1} s"), s <= SECURE_SECS),
+                |s| met(ui, format!("{s:.1} s"), s <= SECURE_SECS),
             ));
-            bar(ui, i.strength, if i.secure { GOOD } else { BAR });
+            bar(ui, i.strength, if i.secure { good(ui) } else { accent(ui) });
             let review = match i.due_in_ms {
                 None => RichText::new("new").weak(),
                 Some(ms) if ms <= 0 => RichText::new("due"),
@@ -181,22 +190,22 @@ fn notes(ui: &mut Ui, id: &str, rows: &[&ItemRow]) {
                     span(interval.saturating_mul(60_000))
                 }
             ));
-            bar(ui, i.weight / most, Color32::from_gray(150)).on_hover_text(format!("Weight {:.1}", i.weight));
+            bar(ui, i.weight / most, ui.visuals().weak_text_color()).on_hover_text(format!("Weight {:.1}", i.weight));
             ui.end_row();
         }
     });
 }
 
 /// `text` green when the rule is met, amber when not yet.
-fn met(text: String, ok: bool) -> RichText {
-    RichText::new(text).color(if ok { GOOD } else { SHORT })
+fn met(ui: &Ui, text: String, ok: bool) -> RichText {
+    RichText::new(text).color(if ok { good(ui) } else { short(ui) })
 }
 
 /// A bar filled `share` (0 to 1) of the way.
 fn bar(ui: &mut Ui, share: f64, colour: Color32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(60.0, 8.0), egui::Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 3.0, ui.visuals().faint_bg_color.gamma_multiply(2.0));
+    p.rect_filled(rect, 3.0, crate::palette::of(ui.visuals().dark_mode).track);
     #[expect(clippy::cast_possible_truncation, reason = "0 to 1")]
     #[expect(clippy::as_conversions, reason = "no as-free f64 to f32 conversion")]
     let w = rect.width() * share.clamp(0.0, 1.0) as f32;
@@ -248,8 +257,8 @@ fn path(ui: &mut Ui, r: &Report, now_ms: i64) {
             ui.label(if reached { name } else { name.weak() });
             for (k, step) in r.steps.iter().enumerate().take(end).skip(i) {
                 let text = match k.cmp(&r.level) {
-                    std::cmp::Ordering::Less => RichText::new(format!("✓ {}", step.adds)).color(GOOD),
-                    std::cmp::Ordering::Equal => RichText::new(format!("▶ {}", step.adds)).color(BAR).strong(),
+                    std::cmp::Ordering::Less => RichText::new(format!("✓ {}", step.adds)).color(good(ui)),
+                    std::cmp::Ordering::Equal => RichText::new(format!("▶ {}", step.adds)).color(accent(ui)).strong(),
                     std::cmp::Ordering::Greater => RichText::new(&step.adds).weak(),
                 };
                 let label = ui.label(text);

@@ -9,6 +9,18 @@ still has to be done for 0.3.0, even for checks done here.
 
 ## Owed
 
+### Light theme as paper (branch `polish-0.3`, 2026-12-02)
+
+Seen on Linux in screenshots: falling notes, a scale on the staff, sight reading, the progress
+window, selected buttons.
+
+| Check | Linux | Windows |
+|---|---|---|
+| The results card after a scale run, in light: card, stars, gauges readable | | |
+| Played notes (green), missed (red), hit after a wrong key (amber) on the staff, in light | | |
+| The scales, instruments and Options windows in light: warm, no stark white | | |
+| Dark theme unchanged | | |
+
 ### The feature button (branch `polish-0.3`, 2026-12-02)
 
 Seen on Linux in screenshots: the menu, Learn a song without a song, Learn sight reading, Free

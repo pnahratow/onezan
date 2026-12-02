@@ -497,8 +497,13 @@ comes back. Test: `tests/piano.rs` (half volume, half the level; 0 silent; clamp
 **Appearance**: Options has Dark (the default, the user's
 choice) or Light, applied at once with `ctx.set_theme` and saved as `"theme": "light"` (left out
 for dark). It no longer follows the system's setting. The button styling (`style_buttons`)
-covers both themes. The falling-notes area stays dark in both (fixed colours, like piano videos);
-the mode button's violet works on both.
+covers both themes. **Light is paper, not screen white** (the user's call, 2026-12-02: easy on
+the eyes): the notes area (falling notes, the staff, the strips, the results card) on a warm
+off-white with brown-grey ink, and the widgets' panels, windows, fields and buttons in matching
+warm tones (`palette::paper_widgets`); selection a soft blue. Its green, amber and red are
+deeper than the dark theme's, which are too faint on paper. Every colour onezan paints itself
+comes from `palette.rs` (`DARK`, `LIGHT`); the dark theme looks as before. The piano keys keep
+their own colours in both; the feature button's violet works on both.
 
 ## Falling notes
 
@@ -622,7 +627,7 @@ they are centred as a block; when one fills the width nothing moves.
   Very high notes keep their ledger lines (8va is not drawn).
 - **Seconds** in a chord: the upper note moves right. Ledger lines reach 0.4 space past the head.
 - **Fingers**: above the treble staff for the right hand, below the bass staff for the left.
-- **Colours**: the falling notes' dark background; a note turns green when played on time, red
+- **Colours** (the theme's `palette`): the notes area's background; a note turns green when played on time, red
   when missed, amber when it was hit after a wrong first key (waiting).
 - Sizes from Bravura's metadata (engraving defaults), the staff space fitted to the area's
   height (5 to 16 points).

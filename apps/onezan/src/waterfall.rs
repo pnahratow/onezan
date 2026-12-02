@@ -839,18 +839,10 @@ fn window(bpm: f64, per_beat: u8) -> f64 {
 
 const FLASH_SECS: f64 = 0.35;
 
-pub const BACKGROUND: Color32 = Color32::from_rgb(24, 24, 30);
-const OCTAVE_LINE: Color32 = Color32::from_rgb(52, 52, 62);
-const FIFTH_LINE: Color32 = Color32::from_rgb(36, 36, 44);
-const BEAT_LINE: Color32 = Color32::from_rgb(34, 34, 42);
-const HIT_LINE: Color32 = Color32::from_rgb(190, 190, 205);
-const HIT: Color32 = Color32::from_rgb(74, 222, 128);
-const WRONG: Color32 = Color32::from_rgb(239, 68, 68);
-const MISSED: Color32 = Color32::from_rgb(78, 78, 88);
-
 /// Draws `song` falling into `area` at the song's `beat`, over the key columns `spans` (from
 /// [`crate::keyboard::key_spans`]); the keys are just below the area's bottom edge. `run` gives
-/// each note's status; `time` (the window's clock, seconds) fades the flashes.
+/// each note's status; `time` (the window's clock, seconds) fades the flashes. Colours: the
+/// theme's [`crate::palette`].
 #[expect(clippy::too_many_arguments, reason = "one drawing call with its inputs")]
 pub fn draw(
     painter: &egui::Painter,
@@ -862,7 +854,8 @@ pub fn draw(
     bpm: f64,
     time: f64,
 ) {
-    painter.rect_filled(area, 0.0, BACKGROUND);
+    let pal = crate::palette::of_painter(painter);
+    painter.rect_filled(area, 0.0, pal.paper);
     let line = area.bottom();
     let shown = (SECONDS_SHOWN * bpm / 60.0).max(3.0);
     let per_beat = f64::from(area.height()) / shown;
@@ -879,8 +872,8 @@ pub fn draw(
     // Lines between octaves (B|C) and at E|F, like the gaps between groups of black keys.
     for &(key, left, _) in spans {
         let colour = match key % 12 {
-            0 => OCTAVE_LINE,
-            5 => FIFTH_LINE,
+            0 => pal.octave_line,
+            5 => pal.fifth_line,
             _ => continue,
         };
         painter.vline(left, area.y_range(), Stroke::new(1.0, colour));
@@ -892,7 +885,7 @@ pub fn draw(
         if b > beat + shown + 1.0 {
             break;
         }
-        painter.hline(area.x_range(), y(b), Stroke::new(1.0, BEAT_LINE));
+        painter.hline(area.x_range(), y(b), Stroke::new(1.0, pal.beat_line));
     }
 
     for (i, n) in song.notes.iter().enumerate() {
@@ -920,8 +913,8 @@ pub fn draw(
         let status = run.map_or(Status::Coming, |r| r.status(i));
         let (fill, edge) = match status {
             Status::Coming => (base, base.lerp_to_gamma(Color32::WHITE, 0.35)),
-            Status::Hit => (base.lerp_to_gamma(HIT, 0.55), Color32::WHITE),
-            Status::Missed => (MISSED, hand.lerp_to_gamma(MISSED, 0.4)),
+            Status::Hit => (base.lerp_to_gamma(pal.good, 0.55), Color32::WHITE),
+            Status::Missed => (pal.missed_note, hand.lerp_to_gamma(pal.missed_note, 0.4)),
         };
         let radius = (rect.width() * 0.25).min(6.0);
         painter.rect_filled(rect, radius, fill);
@@ -954,7 +947,7 @@ pub fn draw(
     }
 
     // The line the notes fall onto, lit where a key was just played.
-    painter.hline(area.x_range(), line - 1.5, Stroke::new(3.0, HIT_LINE));
+    painter.hline(area.x_range(), line - 1.5, Stroke::new(3.0, pal.hit_line));
     for &(key, hit, at) in run.map_or(&[][..], |r| r.flashes.as_slice()) {
         let age = time - at;
         let Some((left, right)) = span(key).filter(|_| (0.0..FLASH_SECS).contains(&age)) else {
@@ -963,7 +956,7 @@ pub fn draw(
         #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
         #[expect(clippy::as_conversions, reason = "no as-free f64 to f32 conversion")]
         let fade = (1.0 - age / FLASH_SECS) as f32;
-        let colour = if hit { HIT } else { WRONG };
+        let colour = if hit { pal.good } else { pal.bad };
         let glow = Rect::from_min_max(pos2(left, (-40.0f32).mul_add(fade, line)), pos2(right, line));
         painter.rect_filled(glow, 2.0, colour.gamma_multiply(0.35 * fade));
         painter.hline(left..=right, line - 1.5, Stroke::new(4.0, colour.gamma_multiply(fade)));
