@@ -355,9 +355,8 @@ pub fn reading_days(path: &Path) -> Vec<crate::reading::Day> {
         if !has {
             return Ok(Vec::new());
         }
-        let mut stmt = conn.prepare(
-            "SELECT date(t_ms / 1000, 'unixepoch', 'localtime'), paced, correct, ms FROM readings",
-        )?;
+        let mut stmt =
+            conn.prepare("SELECT date(t_ms / 1000, 'unixepoch', 'localtime'), paced, correct, ms FROM readings")?;
         let rows = stmt.query_map([], |r| {
             Ok(crate::reading::DayNote {
                 date: r.get(0)?,

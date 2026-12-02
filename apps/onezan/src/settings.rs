@@ -57,9 +57,13 @@ pub struct Settings {
     /// The notes view shows the song on the staff instead of falling notes.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub staff: bool,
-    /// The sight-reading trainer is on.
+    /// What is being learned: "song", "scales" or "reading" (the purple button). Missing: the
+    /// song when one is saved, else scales.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub learn: Option<String>,
+    /// Free play (nothing judged) was on.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub reading: bool,
+    pub free_play: bool,
     /// "light"; missing: dark.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
@@ -269,7 +273,8 @@ mod tests {
             play_notes: true,
             notes_silent: true,
             staff: true,
-            reading: true,
+            learn: Some("reading".into()),
+            free_play: true,
             theme: Some("light".into()),
             piano_volume: Some(0.7),
             song: Some(PathBuf::from("/songs/Für Elise.mid")),
@@ -301,7 +306,8 @@ mod tests {
             play_notes: false,
             notes_silent: false,
             staff: false,
-            reading: false,
+            learn: None,
+            free_play: false,
             theme: None,
             piano_volume: None,
             song: None,

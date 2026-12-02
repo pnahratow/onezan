@@ -76,13 +76,13 @@ setup where the line says so: move `~/.config/onezan` and `~/.local/share/onezan
 
 | Check | Linux | Windows |
 |---|---|---|
-| Learn Song / Edit instrument switch; the editor comes back intact | | |
+| The purple button's menu: each feature; Edit instrument and back, the editor comes back intact | | |
 | Open song… (file dialog) and dropping a MIDI file on the window | | |
 | Play along: count-in, notes reach the line on the clicks, hits, misses, score, summary | | |
 | Wait for me: the notes stop until the chord is played | | |
 | Click on/off with the metronome button; Play the notes | | |
 | The song's key button selects its scale | | |
-| A song keeps going in the instrument's view ("Learn Song ▶ 3/20") | | |
+| A song keeps going in the instrument's view ("Edit instrument · Learn a song ▶ 3/20") | | |
 | Space in the notes view | | |
 | A narrow window: what is cut off, nothing overlaps | | |
 

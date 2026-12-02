@@ -9,6 +9,20 @@ still has to be done for 0.3.0, even for checks done here.
 
 ## Owed
 
+### The feature button (branch `polish-0.3`, 2026-12-02)
+
+Seen on Linux in screenshots: the menu, Learn a song without a song, Learn sight reading, Free
+play.
+
+| Check | Linux | Windows |
+|---|---|---|
+| With a song open: Learn scales shows the scale, Learn a song brings the song back (its tempo too) | | |
+| Opening or dropping a MIDI file while learning scales or sight reading switches to Learn a song | | |
+| Free play: a running song or scale stops, nothing is judged, the scales window's time does not grow | | |
+| Edit instrument during a run: it goes on, the button reads "Edit instrument · … ▶ n/m" | | |
+| The choice (and Free play) is remembered at the next start | | |
+| A narrow window: the button shrinks to its icon, the menu still opens | | |
+
 ### The sight-reading trainer (branch `polish-0.3`, 2026-12-02)
 
 Seen on Linux by clicking keys with the mouse (xdotool), from an empty history to F4 coming in:

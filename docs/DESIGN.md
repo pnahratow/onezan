@@ -77,7 +77,7 @@ apps/onezan/            no command (or `gui`): the window; CLI: list [--all] | m
                         first start), window size, the instrument and keyboard used last time,
                         the tips done; data/config folder paths
   tips.rs               the line above the keyboard as a guide: the next tip not yet done (no
-                        keyboard; play the scale; the metronome; Learn Song), one at a time
+                        keyboard; play the scale; the metronome; the purple button), one at a time
   instrument_state.rs   the instrument's sound (plugin state) per plugin, saved on quit
   progress.rs           practice history: every note with its scale, in SQLite; practice time;
                         the scale exercises played along (runs: tempo, evenness, clean), the
@@ -130,7 +130,7 @@ works on any GL driver (the VM has only llvmpipe).
   (green dot when connected, "plug in a keyboard" otherwise; a menu), a pedal light (amber while
   sustain is down; always there, so nothing moves; a click latches the pedal down, the next click
   or a release of the real pedal lets go: `MousePedal`, sent on channel 0 like the mouse's
-  notes), and the mode button (Learn Song / Edit instrument, see "Falling notes"). On the right:
+  notes), and the feature button (what onezan is for now, see "Falling notes"). On the right:
   Options, Scale, and the metronome (button, BPM, Tap). Instrument and MIDI names are cut to 24
   characters with "…". Hovering an item shows the startup report for it (what was chosen, why,
   the alternatives). When the window is narrow the left part is cut off, not overlapped.
@@ -504,12 +504,18 @@ the mode button's violet works on both.
 
 The user's idea: use the space the plugin's editor takes for the "falling notes" way of learning
 a piece, as piano videos and games show it, mainly to learn songs from MIDI files. The bar's
-mode button (`mode_button`: filled violet, with a drawn icon, right after the pedal light, as the
-switch between the app's two sides) reads **Learn Song** (falling-notes icon) in the instrument's view
-and **Edit instrument** (sliders icon) in the notes view, "Learn Song ▶ 3/20" while a song runs
-behind the instrument's window. It is in the bar's left part, which is cut off first when the
-window is narrow. It switches the top between the editor (hidden, not closed: X11 unmap /
-`ShowWindow(SW_HIDE)`) and the notes. In the notes view the bar and the chord line move to the
+feature button (`mode_button`: filled violet, with a drawn icon and ⏷, right after the pedal
+light) names what onezan is for now and opens a menu of its main features (`Feature`,
+`feature_menu`, the user's call, 2026-12-02): **Learn a song**, **Learn scales**, **Learn sight
+reading** (the notes view, falling-notes icon; `Learn`, remembered as `learn` in the settings),
+**Free play** and **Edit instrument** (the instrument's window, sliders icon). Moving between the
+three things to learn stops the run; a song is put aside, not closed, while scales or sight
+reading are learned, and comes back with Learn a song (`App::set_feature`). Edit instrument
+leaves what was learned going ("Edit instrument · Learn a song ▶ 3/20"); Free play stops it and
+judges nothing: no run, and the notes count for no scale in the practice history. Learn a song
+without a song says "Open a song"; opening or dropping a MIDI file switches to it. The button is
+in the bar's left part, which is cut off first when the window is narrow. The editor is hidden,
+not closed (X11 unmap / `ShowWindow(SW_HIDE)`), while a notes view shows. In the notes view the bar and the chord line move to the
 top, so the notes fall straight onto the keys.
 
 - **Falling notes or Staff** (the controls row; `staff` in settings.json): the same song and run,
@@ -547,7 +553,7 @@ top, so the notes fall straight onto the keys.
 - **The song goes on in the instrument's view**: the run is moved on every frame whichever view
   is shown (`App::tick_run`), so you can switch to the plugin's window and change its sound while
   the song keeps playing (and judging the keys, and the app's notes sounding). The bar's button
-  then reads "Learn Song ▶ 3/20"; Space and the metronome button act on the run (start/stop, click
+  then reads "Edit instrument · Learn a song ▶ 3/20"; Space and the metronome button act on the run (start/stop, click
   on/off) as in the notes view. Checked in a throwaway build: switched views 2 s into a run, the
   recorded output kept a note on every beat. The window repaints every frame while a run goes
   (as in the notes view), also with the editor shown.
@@ -623,7 +629,7 @@ they are centred as a block; when one fills the width nothing moves.
 ## Sight reading
 
 The trainer (`reading.rs`; plan in ROADMAP.md, research in docs/research/sight-reading.md).
-"Sight reading" in the notes controls switches it on (remembered); it always uses the staff,
+"Learn sight reading" on the feature button switches it on (remembered); it always uses the staff,
 the keyboard shows no scale, and the scale and song controls are hidden.
 
 - **What is tracked**: items, a note on its staff as the key writes it (`Item`). Each item keeps

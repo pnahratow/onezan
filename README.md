@@ -29,7 +29,7 @@ fingering on the keyboard, and an E minor chord held, named and fingered](docs/s
 - **Practice history.** How long you practiced each scale, and when you last played it.
   Star your favorite scales and instruments to keep them at the top.
 
-![Learn Song: Ode to Joy falls onto the keys, both hands in their own colour; the notes played
+![Learning a song: Ode to Joy falls onto the keys, both hands in their own colour; the notes played
 on time light up green, with the score and streak above](docs/screenshot-learn-song.png)
 
 ## It just works
@@ -48,8 +48,9 @@ replug it: onezan picks it up. Everything can be changed in the window, but noth
 
 Useful to know:
 
-- **Learn Song** in the bar switches to the falling notes; **Edit instrument** switches back
-  (a song keeps playing while you change the sound).
+- The **purple button** in the bar picks what onezan is for: learn a song, learn scales, learn
+  sight reading, free play (nothing judged), or edit the instrument (a song keeps playing while
+  you change the sound).
 - **Space** starts and stops the metronome (in the falling notes: the song); **T** taps the
   tempo.
 - **Options** has the audio output, MIDI timing, the click's sound and a dark or light theme.

@@ -136,10 +136,9 @@ fn open(mut opts: Options) -> Result<()> {
         native,
         Box::new(move |cc| {
             made.set(true);
-            let reading = settings.reading;
             let mut app = App::new(&cc.egui_ctx, &opts, shared, store, settings);
             // The trainer comes back as it was left (its history read now).
-            if reading {
+            if app.notes.learn == Learn::Reading {
                 app.set_reading(true);
             }
             Ok(Box::new(app))
@@ -332,6 +331,98 @@ struct Notes {
     staff: bool,
     /// The sight-reading trainer, while it is on (it takes the place of the scale or song).
     reading: Option<Box<crate::reading::Session>>,
+    /// What is being learned (the purple button); `on` says whether it is shown.
+    learn: Learn,
+    /// The song put aside while learning something else, back when a song is learned again.
+    parked: Option<(Song, PathBuf)>,
+    /// Free play: the instrument's window, nothing judged or counted as practice (`on` is off).
+    free: bool,
+}
+
+/// What onezan is being used to learn: the notes view's three uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Learn {
+    /// A MIDI file, falling or on the staff.
+    Song,
+    /// The chosen scale's exercise.
+    #[default]
+    Scales,
+    /// The sight-reading trainer.
+    Reading,
+}
+
+impl Learn {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Song => "Learn a song",
+            Self::Scales => "Learn scales",
+            Self::Reading => "Learn sight reading",
+        }
+    }
+
+    /// Its name in the settings.
+    const fn id(self) -> &'static str {
+        match self {
+            Self::Song => "song",
+            Self::Scales => "scales",
+            Self::Reading => "reading",
+        }
+    }
+
+    /// From the settings: the saved choice; missing (older settings), the song when one was
+    /// open, else scales.
+    fn from_setting(id: Option<&str>, song: bool) -> Self {
+        match id {
+            Some("song") => Self::Song,
+            Some("reading") => Self::Reading,
+            None if song => Self::Song,
+            _ => Self::Scales,
+        }
+    }
+}
+
+/// The purple button's choices: the app's main features.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Feature {
+    Learn(Learn),
+    FreePlay,
+    Instrument,
+}
+
+impl Feature {
+    const ALL: [Self; 5] = [
+        Self::Learn(Learn::Song),
+        Self::Learn(Learn::Scales),
+        Self::Learn(Learn::Reading),
+        Self::FreePlay,
+        Self::Instrument,
+    ];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Learn(l) => l.name(),
+            Self::FreePlay => "Free play",
+            Self::Instrument => "Edit instrument",
+        }
+    }
+
+    const fn hint(self) -> &'static str {
+        match self {
+            Self::Learn(Learn::Song) => "A MIDI file falls onto the keys (or shows on the staff), to play along",
+            Self::Learn(Learn::Scales) => {
+                "The chosen scale with its fingering: hands, octaves, a tempo ladder, a score at the end"
+            }
+            Self::Learn(Learn::Reading) => {
+                "Read music from the staff: onezan picks what to read next and brings in new notes as \
+                 the ones so far become secure"
+            }
+            Self::FreePlay => {
+                "Just play: nothing is judged or counted as practice (what you were learning waits \
+                 where it was)"
+            }
+            Self::Instrument => "The instrument's own window, to change its sound (a song playing goes on)",
+        }
+    }
 }
 
 impl Notes {
@@ -339,6 +430,30 @@ impl Notes {
     const fn on_staff(&self) -> bool {
         self.staff || self.reading.is_some()
     }
+}
+
+/// The notes view as it was left: its switches, what was learned, and the song (put aside
+/// when something else was learned).
+fn notes_from(settings: &Settings) -> Notes {
+    let learn = Learn::from_setting(settings.learn.as_deref(), settings.song.is_some());
+    let mut notes = Notes {
+        on: settings.notes_view,
+        wait: settings.wait,
+        play: settings.play_notes,
+        silent: settings.notes_silent,
+        staff: settings.staff,
+        learn,
+        free: settings.free_play && !settings.notes_view,
+        ..Notes::default()
+    };
+    if let Some(path) = &settings.song {
+        match read_song(path) {
+            Ok(song) if learn == Learn::Song => notes.song = Some((song, path.clone())),
+            Ok(song) => notes.parked = Some((song, path.clone())),
+            Err(e) => notes.song_note = Some(e),
+        }
+    }
+    notes
 }
 
 /// A window of the app: its title, the app's id (the X11 class, which desktops match to
@@ -395,20 +510,7 @@ impl App {
             .filter(|v| v.is_finite())
             .map_or(1.0, |v| v.clamp(0.0, onezan_engine::MAX_PIANO_VOLUME));
         apply_piano_volume(session.as_ref(), piano_volume);
-        let mut notes = Notes {
-            on: settings.notes_view,
-            wait: settings.wait,
-            play: settings.play_notes,
-            silent: settings.notes_silent,
-            staff: settings.staff,
-            ..Notes::default()
-        };
-        if let Some(path) = &settings.song {
-            match read_song(path) {
-                Ok(song) => notes.song = Some((song, path.clone())),
-                Err(e) => notes.song_note = Some(e),
-            }
-        }
+        let notes = notes_from(&settings);
         Self {
             editor,
             embedded,
@@ -524,10 +626,16 @@ impl App {
             play_notes: self.notes.play,
             notes_silent: self.notes.silent,
             staff: self.notes.staff,
-            reading: self.notes.reading.is_some(),
+            learn: Some(self.notes.learn.id().to_owned()),
+            free_play: self.notes.free,
             theme: theme_name(self.theme).map(str::to_owned),
             piano_volume: Some(self.piano_volume).filter(|v| (v - 1.0).abs() > f32::EPSILON),
-            song: self.notes.song.as_ref().map(|(_, p)| p.clone()),
+            song: self
+                .notes
+                .song
+                .as_ref()
+                .or(self.notes.parked.as_ref())
+                .map(|(_, p)| p.clone()),
             tips_done: self.tips_done.clone(),
             exercise_hands: (self.exercise.hands != Hands::default()).then(|| self.exercise.hands.name().to_owned()),
             exercise_octaves: (self.exercise.octaves != Exercise::default().octaves).then_some(self.exercise.octaves),
@@ -572,7 +680,7 @@ impl App {
         // With a song open, the metronome button switches the click (the song needs the
         // metronome's time); without one it starts and stops the metronome as ever.
         let has_song = self.notes.song.is_some();
-        let mut switch_view = false;
+        let (learn, free, mut feature) = (self.notes.learn, self.notes.free, None);
         let silent = &mut self.notes.silent;
         // The left part gives way (truncated) when the window is narrow; the picker stays whole.
         egui::Sides::new().shrink_left().truncate().show(
@@ -619,14 +727,18 @@ impl App {
                     Color32::from_gray(70)
                 };
                 pedal_clicked = pedal_item(ui, pedal);
-                // The switch between the app's two sides: the instrument, and the falling notes.
-                let hover = if notes_view {
-                    "Back to the instrument's own window, to change its sound (a song playing goes on)"
-                } else {
-                    "Falling notes in place of the instrument's window: a song (a MIDI file) comes down to \
-                     the keys, to play as it arrives"
+                // What onezan is for now, chosen from its main features.
+                let current = match (notes_view, free) {
+                    (true, _) => Feature::Learn(learn),
+                    (false, true) => Feature::FreePlay,
+                    (false, false) => Feature::Instrument,
                 };
-                switch_view = mode_button(ui, notes_view, &notes_label).on_hover_text(hover).clicked();
+                let r = mode_button(ui, notes_view, &notes_label).on_hover_text(
+                    "What onezan is for now: learn a song, scales or sight reading, play freely, or edit the sound",
+                );
+                egui::Popup::menu(&r)
+                    .align(egui::RectAlign::BOTTOM_START)
+                    .show(|ui| feature_menu(ui, current, &mut feature));
                 ui.separator();
             },
             |ui| {
@@ -649,8 +761,8 @@ impl App {
         if let Some(p) = pick {
             self.apply(p);
         }
-        if switch_view {
-            self.notes.on = !self.notes.on;
+        if let Some(f) = feature {
+            self.set_feature(f);
         }
         if pedal_clicked {
             let event = self.mouse_pedal.click(self.keys.sustain());
@@ -1019,7 +1131,8 @@ impl App {
 
     /// Tells the recorder when the scale changes.
     fn record_scale(&mut self) {
-        let now = (self.preview != Preview::Off).then(|| self.preview.name());
+        // Free play counts for no scale.
+        let now = (self.preview != Preview::Off && !self.notes.free).then(|| self.preview.name());
         if now != self.recorded_scale {
             if let Some(r) = &self.recorder {
                 r.set_scale(now.clone());
@@ -1174,7 +1287,7 @@ impl App {
     fn follow_mode(&mut self) {
         let mode = (self.preview, self.exercise.hands, self.exercise.octaves());
         let before = self.last_mode.replace(mode);
-        if before.is_none_or(|b| b == mode) || self.notes.song.is_some() || self.preview == Preview::Off {
+        if before.is_none_or(|b| b == mode) || self.notes.learn != Learn::Scales || self.preview == Preview::Off {
             return;
         }
         self.stop_run();
@@ -1321,6 +1434,7 @@ impl App {
         }
         match (&self.notes.song, self.preview) {
             (Some((song, _)), _) => Some(Cow::Borrowed(song)),
+            (None, _) if self.notes.learn == Learn::Song => None,
             (None, Preview::Scale(s)) => Some(Cow::Owned(Song::scale(s, self.exercise))),
             (None, Preview::Off) => None,
         }
@@ -1333,6 +1447,7 @@ impl App {
         }
         match (&self.notes.song, self.preview) {
             (Some((song, _)), _) => Some(Cow::Borrowed(song.name.as_str())),
+            (None, _) if self.notes.learn == Learn::Song => None,
             (None, Preview::Scale(s)) => Some(Cow::Owned(waterfall::exercise_name(s, self.exercise))),
             (None, Preview::Off) => None,
         }
@@ -1426,13 +1541,13 @@ impl App {
     fn open_song(&mut self, path: PathBuf) {
         match read_song(&path) {
             Ok(song) => {
+                self.set_feature(Feature::Learn(Learn::Song));
                 if let (Some(bpm), Some(m)) = (song.bpm, self.metronome()) {
                     m.set_bpm(bpm);
                 }
                 self.stop_run();
                 self.notes.song = Some((song, path));
                 self.notes.song_note = None;
-                self.notes.on = true;
             }
             Err(e) => self.notes.song_note = Some(e),
         }
@@ -1476,14 +1591,52 @@ impl App {
     /// The mode button's text: where it leads, and the score while a song goes on behind the
     /// plugin's window.
     fn mode_label(&self) -> String {
+        let learn = self.notes.learn.name();
         match self.live_run() {
             Some(r) if !self.notes.on => {
                 let (hit, all) = r.score();
-                format!("Learn Song ▶ {hit}/{all}")
+                format!("Edit instrument · {learn} ▶ {hit}/{all}")
             }
-            _ if self.notes.on => "Edit instrument".to_owned(),
-            _ => "Learn Song".to_owned(),
+            _ if self.notes.on => learn.to_owned(),
+            _ if self.notes.free => Feature::FreePlay.name().to_owned(),
+            _ => Feature::Instrument.name().to_owned(),
         }
+    }
+
+    /// Switches to `feature`: the instrument's window (what was learned goes on), free play (the
+    /// same window, the run stopped, nothing judged), or something to learn. Moving between songs, scales and reading stops the run; a song is put aside,
+    /// not closed, and comes back when songs are learned again.
+    fn set_feature(&mut self, feature: Feature) {
+        self.notes.free = feature == Feature::FreePlay;
+        let Feature::Learn(learn) = feature else {
+            if self.notes.free {
+                self.stop_run();
+            }
+            self.notes.on = false;
+            return;
+        };
+        self.notes.on = true;
+        if learn == self.notes.learn {
+            return;
+        }
+        self.stop_run();
+        match self.notes.learn {
+            Learn::Song => self.notes.parked = self.notes.song.take(),
+            Learn::Reading => self.set_reading(false),
+            Learn::Scales => {}
+        }
+        match learn {
+            Learn::Song => {
+                self.notes.song = self.notes.parked.take();
+                let bpm = self.notes.song.as_ref().and_then(|(s, _)| s.bpm);
+                if let (Some(bpm), Some(m)) = (bpm, self.metronome()) {
+                    m.set_bpm(bpm);
+                }
+            }
+            Learn::Reading => self.set_reading(true),
+            Learn::Scales => {}
+        }
+        self.notes.learn = learn;
     }
 
     /// Moves the run on, every frame and whichever view is shown: the song keeps going (and
@@ -1872,11 +2025,8 @@ impl App {
 
     fn notes_controls(&mut self, ui: &mut egui::Ui) {
         let mut start = false;
-        let mut pick = false;
-        let mut close = false;
-        let mut key_scale = None;
-        let reading = self.notes.reading.is_some();
-        let mut set_reading = None;
+        let (mut pick, mut close, mut key_scale) = (false, false, None);
+        let learn = self.notes.learn;
         ui.horizontal(|ui| {
             ui.set_min_width(ui.available_width());
             let running = self.notes.run.as_ref().is_some_and(|r| !r.finished());
@@ -1884,66 +2034,26 @@ impl App {
                 .button(if running { "■ Stop" } else { "▶ Start" })
                 .on_hover_text("Space")
                 .clicked();
-            let mut on = reading;
-            if toggle(ui, &mut on, "Sight reading")
-                .on_hover_text(
-                    "Read music from the staff: onezan picks what to read next from how each note has \
-                     gone, and brings in new notes as the ones so far become secure",
-                )
-                .clicked()
-            {
-                set_reading = Some(on);
-            }
-            self.view_choice(ui, reading);
+            self.view_choice(ui, learn == Learn::Reading);
             ui.separator();
             self.run_switches(ui);
             ui.separator();
-            if !reading && self.notes.song.is_none() && self.preview != Preview::Off {
-                let before = self.exercise;
-                exercise_controls(ui, &mut self.exercise);
-                if self.exercise != before {
-                    self.stop_run();
-                    // The scales window's "Clean at" is per exercise.
-                    self.practice_read = None;
+            match learn {
+                Learn::Scales if self.preview == Preview::Off => {
+                    ui.label(RichText::new("Choose a scale: Scale, at the top right").weak());
                 }
-                ui.separator();
-            }
-            if !reading && let Some((song, path)) = &self.notes.song {
-                ui.label(RichText::new(format!("Song: {}", song.name)).strong())
-                    .on_hover_text(path.display().to_string());
-                // The key, when the file says (notation programs write it; recordings often not). A
-                // click shows its scale's fingering on the keys, another click none.
-                if let Some(k) = song.key {
-                    let mut shown = self.preview == Preview::Scale(k.scale());
-                    if toggle(ui, &mut shown, k.name())
-                        .on_hover_text(
-                            "The key the file gives (its first key signature). Click to show its scale's \
-                             fingering on the keys; again for none.",
-                        )
-                        .clicked()
-                    {
-                        key_scale = Some(if shown { Preview::Scale(k.scale()) } else { Preview::Off });
+                Learn::Scales => {
+                    let before = self.exercise;
+                    exercise_controls(ui, &mut self.exercise);
+                    if self.exercise != before {
+                        self.stop_run();
+                        // The scales window's "Clean at" is per exercise.
+                        self.practice_read = None;
                     }
+                    ui.separator();
                 }
-                close = ui.button("Close").on_hover_text("Close the song").clicked();
-            }
-            if reading {
-                return;
-            }
-            pick = ui
-                .button("Open song…")
-                .on_hover_text("A MIDI file (.mid); or drop one on the window")
-                .clicked();
-            if let Some(note) = &self.notes.song_note {
-                ui.label(RichText::new(note).color(Color32::from_rgb(239, 68, 68)));
-            } else if self.notes.song.is_none() && self.notes.run.is_none() {
-                // Not once a run has a score to show at the row's end.
-                let until = if self.notes.staff {
-                    "or drop a MIDI file here. Until then, the chosen scale is shown."
-                } else {
-                    "or drop a MIDI file here. Until then, the chosen scale falls."
-                };
-                ui.label(RichText::new(until).weak());
+                Learn::Song => (pick, close, key_scale) = self.song_controls(ui),
+                Learn::Reading => return,
             }
             if let Some(r) = &self.notes.run {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1952,9 +2062,6 @@ impl App {
                 });
             }
         });
-        if let Some(on) = set_reading {
-            self.set_reading(on);
-        }
         if start {
             self.toggle_run();
         }
@@ -1968,6 +2075,41 @@ impl App {
         if let Some(p) = key_scale {
             self.preview = p;
         }
+    }
+
+    /// Learning a song: its name, key and Close, and Open song…. Returns whether Open song… and
+    /// Close were clicked, and the scale to show when the key was.
+    fn song_controls(&self, ui: &mut egui::Ui) -> (bool, bool, Option<Preview>) {
+        let (mut close, mut key_scale) = (false, None);
+        if let Some((song, path)) = &self.notes.song {
+            ui.label(RichText::new(format!("Song: {}", song.name)).strong())
+                .on_hover_text(path.display().to_string());
+            // The key, when the file says (notation programs write it; recordings often not). A
+            // click shows its scale's fingering on the keys, another click none.
+            if let Some(k) = song.key {
+                let mut shown = self.preview == Preview::Scale(k.scale());
+                if toggle(ui, &mut shown, k.name())
+                    .on_hover_text(
+                        "The key the file gives (its first key signature). Click to show its scale's \
+                         fingering on the keys; again for none.",
+                    )
+                    .clicked()
+                {
+                    key_scale = Some(if shown { Preview::Scale(k.scale()) } else { Preview::Off });
+                }
+            }
+            close = ui.button("Close").on_hover_text("Close the song").clicked();
+        }
+        let pick = ui
+            .button("Open song…")
+            .on_hover_text("A MIDI file (.mid); or drop one on the window")
+            .clicked();
+        if let Some(note) = &self.notes.song_note {
+            ui.label(RichText::new(note).color(Color32::from_rgb(239, 68, 68)));
+        } else if self.notes.song.is_none() && self.notes.run.is_none() {
+            ui.label(RichText::new("or drop a MIDI file here").weak());
+        }
+        (pick, close, key_scale)
     }
 }
 
@@ -2617,11 +2759,29 @@ fn exercise_controls(ui: &mut egui::Ui, exercise: &mut Exercise) {
         );
 }
 
+/// The purple button's menu: the app's main features, `current` marked; a click sets `pick`.
+fn feature_menu(ui: &mut egui::Ui, current: Feature, pick: &mut Option<Feature>) {
+    for f in Feature::ALL {
+        if f == Feature::Instrument {
+            ui.separator();
+        }
+        if ui
+            .add(egui::Button::selectable(f == current, f.name()))
+            .on_hover_text(f.hint())
+            .clicked()
+        {
+            *pick = Some(f);
+        }
+    }
+}
+
+/// The purple button: what onezan is for now (`notes_on`: something to learn, else the
+/// instrument), with its icon and a ⏷ for the menu of the others.
 fn mode_button(ui: &mut egui::Ui, notes_on: bool, label: &str) -> egui::Response {
     const ACCENT: Color32 = Color32::from_rgb(124, 58, 237);
     const ACCENT_HOVER: Color32 = Color32::from_rgb(139, 92, 246);
     let font = egui::FontId::proportional(14.0);
-    let text = ui.painter().layout_no_wrap(label.to_owned(), font, Color32::WHITE);
+    let text = ui.painter().layout_no_wrap(format!("{label}  ⏷"), font, Color32::WHITE);
     let (icon, pad, h): (f32, f32, f32) = (15.0, 9.0, 24.0);
     let full_width = pad.mul_add(2.0, text.size().x + icon + 6.0);
     // In a narrow window the bar's left part gives way: then the icon only (the hover says what
@@ -2637,9 +2797,9 @@ fn mode_button(ui: &mut egui::Ui, notes_on: bool, label: &str) -> egui::Response
         egui::vec2(icon, icon),
     );
     if notes_on {
-        sliders_icon(painter, icon_rect, Color32::WHITE);
-    } else {
         notes_icon(painter, icon_rect, Color32::WHITE);
+    } else {
+        sliders_icon(painter, icon_rect, Color32::WHITE);
     }
     if with_text {
         let at = egui::pos2(icon_rect.right() + 6.0, rect.center().y - text.size().y / 2.0);
@@ -3291,6 +3451,19 @@ fn to_u16(n: u32) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_learned_comes_back() {
+        assert_eq!(Learn::from_setting(Some("reading"), false), Learn::Reading);
+        assert_eq!(Learn::from_setting(Some("scales"), true), Learn::Scales);
+        assert_eq!(Learn::from_setting(Some("song"), false), Learn::Song);
+        // Settings from before the choice: the song when one was open, else scales.
+        assert_eq!(Learn::from_setting(None, true), Learn::Song);
+        assert_eq!(Learn::from_setting(None, false), Learn::Scales);
+        for l in [Learn::Song, Learn::Scales, Learn::Reading] {
+            assert_eq!(Learn::from_setting(Some(l.id()), false), l);
+        }
+    }
 
     #[test]
     fn a_window_bigger_than_the_screen_is_made_to_fit() {
