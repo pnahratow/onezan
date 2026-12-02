@@ -23,6 +23,8 @@ to do with a real keyboard:
 | Playing along, stop playing: the run stops after the line, nothing recorded for it | | |
 | A later lesson: the left hand on the bass staff, a key signature, ledger lines | | |
 | Sight reading on/off is remembered; off again, the scale or song is back as before | | |
+| Progress window (button next to Sight reading): the step, what comes next and the notes it waits for, each with the rule it is short of; the notes table, review times, lesson path, a row a day; it updates while reading with it open | | |
+| Over days: review times grow (minutes, then hours, then days) only as notes are answered well when due | | |
 
 ### The staff (branch `polish-0.3`, 2026-12-01)
 

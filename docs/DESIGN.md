@@ -632,8 +632,9 @@ the keyboard shows no scale, and the scale and song controls are hidden.
   1.5 s (no times, played along: on time is fast enough). The strength bar is right share ×
   speed × attempts-so-far (up to 6); how much an item needs practice is one minus that, plus
   0.5 when it is due.
-- **Spaced repetition**: boxes of 0, 2, 10, 60 minutes, 1, 3 and 7 days; a good answer moves an
-  item up a box, a wrong or slow one down two.
+- **Spaced repetition**: boxes of 0, 2, 10, 60 minutes, 1, 3 and 7 days. A good answer once an
+  item is due moves it up a box (more good answers in the same sitting do not: they are one
+  review); a wrong or slow one drops it two boxes, due at once.
 - **Lessons** (`LESSONS`, 15, method-book order: right hand C position steps then skips, left
   hand, G and F positions, 4ths and 5ths, the whole staff, ledger lines, keys). A lesson's notes
   come in one at a time (`unlocks`), each once all so far are secure; "New note: F4" says so.
@@ -653,6 +654,13 @@ the keyboard shows no scale, and the scale and song controls are hidden.
 - **Playing along** (the metronome): Space starts it with a count-in. A phrase that goes by with
   no key struck at all is not recorded and stops the run ("a line went by unplayed"): the
   player is away, not wrong. A run started after one stopped part-way starts on new phrases.
+- **The progress window** ("Progress", next to "Sight reading"; `Trainer::report`,
+  `reading_view.rs`): the step and what comes next, with each note of the step still short of
+  secure and the rule it is short of ("3 of 6 tries", "86% right first time, needs 90%"); a table
+  of notes with each rule met (green) or not (amber), the strength bar, when it is due for
+  review and its box, and how much phrases pick it; the way through the lessons with the steps
+  reached (hover: when); a row a day from the history (`progress::reading_days`); and the rules
+  in words with the numbers the code uses.
 - Waiting or the click is the player's switch for now (ROADMAP.md, step 4).
 
 ## Saved between starts

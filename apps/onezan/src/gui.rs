@@ -172,6 +172,15 @@ struct OpenWindows {
     options: bool,
     scales: bool,
     instruments: bool,
+    reading: ReadingWindow,
+}
+
+/// The sight-reading progress window: open or not, and the days read, as last read, and when.
+#[derive(Default)]
+struct ReadingWindow {
+    open: bool,
+    days: Vec<crate::reading::Day>,
+    read: Option<Instant>,
 }
 
 /// A choice made in one of the bar's menus, applied after the bar is drawn.
@@ -969,6 +978,42 @@ impl App {
         if close {
             self.open.scales = false;
             self.practice_read = None;
+        }
+    }
+
+    /// The sight-reading progress, in a window of its own: where the player is, why, and what
+    /// comes next; the days read.
+    fn reading_window(&mut self, ctx: &egui::Context) {
+        let win = &mut self.open.reading;
+        if win.read.is_none_or(|t| t.elapsed() >= PRACTICE_REFRESH)
+            && let Some(path) = &self.progress_path
+        {
+            win.days = crate::progress::reading_days(path);
+            win.read = Some(Instant::now());
+        }
+        ctx.request_repaint_after(PRACTICE_REFRESH);
+        let now = crate::progress::now_ms();
+        let report = self.notes.reading.as_ref().map(|r| r.trainer.report(now));
+        let days = &self.open.reading.days;
+        let history = self.recorder.is_some();
+        let builder = window("onezan sight reading").with_inner_size([700.0, 720.0]);
+        let close = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("reading"), builder, |ui, _| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                if !history {
+                    ui.label(RichText::new("Practice history is off (see the log): nothing is kept").weak());
+                }
+                match &report {
+                    Some(r) => crate::reading_view::show(ui, r, days, now),
+                    None => {
+                        ui.label("Switch on Sight reading (below the bar) to see where you are.");
+                    }
+                }
+            });
+            ui.ctx().input(|i| i.viewport().close_requested())
+        });
+        if close {
+            self.open.reading.open = false;
+            self.open.reading.read = None;
         }
     }
 
@@ -1785,6 +1830,19 @@ impl App {
         self.notes.reading = Some(Box::new(crate::reading::Session::new(trainer, now)));
     }
 
+    /// Sight reading: its progress window. Otherwise: falling notes or the staff.
+    fn view_choice(&mut self, ui: &mut egui::Ui, reading: bool) {
+        if reading {
+            toggle(ui, &mut self.open.reading.open, "Progress")
+                .on_hover_text("Where you are, what comes next and why, and the days read");
+        } else {
+            ui.selectable_value(&mut self.notes.staff, false, "Falling notes")
+                .on_hover_text("The notes fall onto the keys");
+            ui.selectable_value(&mut self.notes.staff, true, "Staff")
+                .on_hover_text("The notes in music notation, a page at a time");
+        }
+    }
+
     /// Wait for me, and Play the notes.
     fn run_switches(&mut self, ui: &mut egui::Ui) {
         let mut wait = self.notes.wait;
@@ -1836,12 +1894,7 @@ impl App {
             {
                 set_reading = Some(on);
             }
-            if !reading {
-                ui.selectable_value(&mut self.notes.staff, false, "Falling notes")
-                    .on_hover_text("The notes fall onto the keys");
-                ui.selectable_value(&mut self.notes.staff, true, "Staff")
-                    .on_hover_text("The notes in music notation, a page at a time");
-            }
+            self.view_choice(ui, reading);
             ui.separator();
             self.run_switches(ui);
             ui.separator();
@@ -3150,6 +3203,9 @@ impl eframe::App for App {
         }
         if self.open.instruments {
             self.instruments_window(ui.ctx());
+        }
+        if self.open.reading.open {
+            self.reading_window(ui.ctx());
         }
         self.record_scale();
         self.follow_pedal();

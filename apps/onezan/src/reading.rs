@@ -25,22 +25,22 @@ use std::collections::{HashMap, VecDeque};
 
 /// An item is secure when, over its last attempts (at least [`SECURE_MIN`], up to
 /// [`RECENT`]), the first key was right at least this often...
-const SECURE_RIGHT: f64 = 0.9;
+pub const SECURE_RIGHT: f64 = 0.9;
 /// ... and the median time to it (waiting) was at most this many seconds (Note Rush's four
 /// stars; research section 10.3).
-const SECURE_SECS: f64 = 1.5;
-const SECURE_MIN: usize = 6;
-const RECENT: usize = 20;
+pub const SECURE_SECS: f64 = 1.5;
+pub const SECURE_MIN: usize = 6;
+pub const RECENT: usize = 20;
 
 /// Notes in a phrase: two bars of four.
 pub const PHRASE: usize = 8;
 
 /// How often a phrase comes from the current lesson rather than one to review.
-const CURRENT_SHARE: f64 = 0.7;
+pub const CURRENT_SHARE: f64 = 0.7;
 
 /// Spaced repetition: after a good answer an item is due again after the interval of its new
 /// box (minutes); a wrong or slow one drops it two boxes.
-const BOX_MINUTES: [i64; 7] = [0, 2, 10, 60, 24 * 60, 3 * 24 * 60, 7 * 24 * 60];
+pub const BOX_MINUTES: [i64; 7] = [0, 2, 10, 60, 24 * 60, 3 * 24 * 60, 7 * 24 * 60];
 
 /// A lesson: one hand, one key, a set of notes and how far the melody may move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -387,10 +387,12 @@ impl Stats {
         }
         self.attempts = self.attempts.saturating_add(1);
         let good = a.correct && secs.is_none_or(|s| s <= SECURE_SECS);
-        self.level = if good {
-            self.level.saturating_add(1).min(BOX_MINUTES.len().saturating_sub(1))
-        } else {
-            self.level.saturating_sub(2)
+        // Up a box only for a good answer once due (many in a row in one sitting are one
+        // review, not a week's); a wrong or slow one drops it at any time.
+        self.level = match (good, a.t_ms >= self.due_ms) {
+            (true, true) => self.level.saturating_add(1).min(BOX_MINUTES.len().saturating_sub(1)),
+            (true, false) => return,
+            (false, _) => self.level.saturating_sub(2),
         };
         let minutes = BOX_MINUTES.get(self.level).copied().unwrap_or(0);
         self.due_ms = a.t_ms.saturating_add(minutes.saturating_mul(60_000));
@@ -512,6 +514,8 @@ pub struct Trainer {
     unlocks: Vec<Unlock>,
     /// How far through [`unlocks`] the player is.
     level: usize,
+    /// When each step after the first was reached (ms since 1970), in order.
+    reached: Vec<i64>,
     phrases: i64,
     /// The last phrases' notes, so none comes twice.
     recent: VecDeque<Vec<i32>>,
@@ -520,6 +524,8 @@ pub struct Trainer {
     pub total_notes: u64,
     pub today_notes: u64,
     today_from: i64,
+    /// Phrases read (judged), all told.
+    read_phrases: u64,
 }
 
 impl Trainer {
@@ -530,12 +536,14 @@ impl Trainer {
             stats: HashMap::new(),
             unlocks: unlocks(),
             level: 0,
+            reached: Vec::new(),
             phrases: 0,
             recent: VecDeque::new(),
             rng: Rng::new(seed),
             total_notes: 0,
             today_notes: 0,
             today_from,
+            read_phrases: 0,
         };
         for phrase in attempts.chunk_by(|a, b| a.phrase == b.phrase) {
             t.record(phrase);
@@ -584,6 +592,9 @@ impl Trainer {
     /// step once every item of this one is secure. Returns the step's lesson name and the new
     /// note when the player moved on.
     pub fn record(&mut self, attempts: &[Attempt]) -> Option<String> {
+        if !attempts.is_empty() {
+            self.read_phrases = self.read_phrases.saturating_add(1);
+        }
         for a in attempts {
             self.stats.entry(a.item.clone()).or_default().add(a);
             self.total_notes = self.total_notes.saturating_add(1);
@@ -600,6 +611,7 @@ impl Trainer {
             return None;
         }
         self.level = self.level.saturating_add(1);
+        self.reached.push(attempts.last().map_or(0, |a| a.t_ms));
         let next = self.unlock();
         let lesson = self.lesson();
         Some(if next.lesson != u.lesson {
@@ -613,6 +625,63 @@ impl Trainer {
         } else {
             format!("Now with {} ({})", moves_name(next.moves), lesson.name)
         })
+    }
+
+    /// Where the player is and why, for the progress window, at `now_ms`.
+    pub fn report(&self, now_ms: i64) -> Report {
+        let u = self.unlock();
+        let current = Self::items(self.lesson(), u.notes);
+        let row = |it: &Item, lesson: &'static Lesson| {
+            let s = self.stats.get(&it.id());
+            ItemRow {
+                name: it.name(),
+                clef: it.clef,
+                lesson: lesson.name,
+                in_step: current.contains(it),
+                tries: s.map_or(0, |s| s.attempts),
+                counted: s.map_or(0, |s| s.recent.len()),
+                right: s.map(Stats::right),
+                median_secs: s.and_then(Stats::median_secs),
+                strength: s.map_or(0.0, Stats::strength),
+                secure: s.is_some_and(Stats::secure),
+                level: s.map_or(0, |s| s.level),
+                due_in_ms: s.map(|s| s.due_ms.saturating_sub(now_ms)),
+                weight: pick_weight(s.map_or(1.5, |s| s.need(now_ms))),
+            }
+        };
+        // The step's notes first, then every other note tried, in the order of learning.
+        let mut items: Vec<ItemRow> = current.iter().map(|it| row(it, self.lesson())).collect();
+        let mut seen = current.clone();
+        for lesson in &LESSONS {
+            for it in Self::items(lesson, lesson.notes.len()) {
+                if !seen.contains(&it) && self.stats.contains_key(&it.id()) {
+                    items.push(row(&it, lesson));
+                    seen.push(it);
+                }
+            }
+        }
+        let steps = self
+            .unlocks
+            .iter()
+            .enumerate()
+            .map(|(i, step)| {
+                let lesson = LESSONS.get(step.lesson).unwrap_or(&LESSONS[0]);
+                let before = i.checked_sub(1).and_then(|j| self.unlocks.get(j));
+                StepRow {
+                    lesson: lesson.name,
+                    adds: adds(before, step),
+                    reached_ms: i.checked_sub(1).and_then(|j| self.reached.get(j)).copied(),
+                }
+            })
+            .collect();
+        Report {
+            level: self.level,
+            steps,
+            items,
+            total_notes: self.total_notes,
+            today_notes: self.today_notes,
+            phrases: self.read_phrases,
+        }
     }
 
     /// Picks the lesson for the next phrase: mostly the current one; sometimes an earlier one,
@@ -713,6 +782,140 @@ impl Trainer {
             sig: lesson.sig,
         }
     }
+}
+
+/// What a step brings in after `before`: a lesson's first notes and moves ("C4, D4, E4 in
+/// steps"), a note ("F4"), or a larger move ("skips (3rds)").
+fn adds(before: Option<&Unlock>, step: &Unlock) -> String {
+    let lesson = LESSONS.get(step.lesson).unwrap_or(&LESSONS[0]);
+    let names = |from: usize| -> Vec<String> {
+        lesson
+            .notes
+            .iter()
+            .take(step.notes)
+            .skip(from)
+            .map(|&(d, a)| item(lesson, d, a).name())
+            .collect()
+    };
+    match before {
+        Some(b) if b.lesson == step.lesson && step.notes > b.notes => names(b.notes).join(", "),
+        Some(b) if b.lesson == step.lesson => moves_name(step.moves).to_owned(),
+        _ => format!("{} in {}", names(0).join(", "), moves_name(step.moves)),
+    }
+}
+
+/// What the progress window shows: where the player is, how each note stands against the
+/// rules that decide what comes next, and the way through the lessons.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Report {
+    /// The step the player is at, an index into `steps`.
+    pub level: usize,
+    pub steps: Vec<StepRow>,
+    /// The current step's notes first, then every other note tried.
+    pub items: Vec<ItemRow>,
+    pub total_notes: u64,
+    pub today_notes: u64,
+    /// Phrases read.
+    pub phrases: u64,
+}
+
+/// A step on the way through the lessons.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepRow {
+    pub lesson: &'static str,
+    /// What it brings in.
+    pub adds: String,
+    /// When it was reached (none: the first step, or not yet).
+    pub reached_ms: Option<i64>,
+}
+
+/// A note and how it stands.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemRow {
+    pub name: String,
+    pub clef: Clef,
+    pub lesson: &'static str,
+    /// It is in the current step: the next step waits for it to be secure.
+    pub in_step: bool,
+    /// Attempts all told, and how many of the last count ([`RECENT`] at most).
+    pub tries: u32,
+    pub counted: usize,
+    /// First key right (or on time), over the counted attempts.
+    pub right: Option<f64>,
+    /// The median time to the first key, waiting.
+    pub median_secs: Option<f64>,
+    pub strength: f64,
+    pub secure: bool,
+    /// The spaced-repetition box ([`BOX_MINUTES`]), and when it is due (negative: overdue).
+    pub level: usize,
+    pub due_in_ms: Option<i64>,
+    /// How much phrases pick it, against other notes ([`pick_weight`]).
+    pub weight: f64,
+}
+
+/// A day of sight reading, for the progress window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Day {
+    /// The local date, "2026-12-02".
+    pub date: String,
+    /// Notes read waiting, and how many of them with the first key right; their median time.
+    pub waiting: u32,
+    pub right: u32,
+    pub median_secs: Option<f64>,
+    /// Notes played along, and how many on time.
+    pub paced: u32,
+    pub on_time: u32,
+}
+
+/// One note read, as the history gives it for [`days`].
+pub struct DayNote {
+    pub date: String,
+    pub paced: bool,
+    pub correct: bool,
+    /// Waiting: the time to the first key.
+    pub ms: Option<f64>,
+}
+
+/// The notes read, a day each, newest first (`notes` in any order).
+pub fn days(notes: impl IntoIterator<Item = DayNote>) -> Vec<Day> {
+    let mut by_date: std::collections::BTreeMap<String, (Day, Vec<f64>)> = std::collections::BTreeMap::new();
+    for n in notes {
+        let (day, times) = by_date.entry(n.date.clone()).or_insert_with(|| {
+            (
+                Day {
+                    date: n.date,
+                    waiting: 0,
+                    right: 0,
+                    median_secs: None,
+                    paced: 0,
+                    on_time: 0,
+                },
+                Vec::new(),
+            )
+        });
+        if n.paced {
+            day.paced = day.paced.saturating_add(1);
+            day.on_time = day.on_time.saturating_add(u32::from(n.correct));
+        } else {
+            day.waiting = day.waiting.saturating_add(1);
+            day.right = day.right.saturating_add(u32::from(n.correct));
+            times.extend(n.ms.map(|ms| ms / 1000.0));
+        }
+    }
+    by_date
+        .into_values()
+        .rev()
+        .map(|(mut day, times)| {
+            day.median_secs = median(times);
+            day
+        })
+        .collect()
+}
+
+/// How much a note with this `need` (0 to about 2) is picked for a phrase, against others: a
+/// secure note still comes up, the weakest about seven times as often.
+const fn pick_weight(need: f64) -> f64 {
+    need.mul_add(3.0, 1.0)
 }
 
 /// "steps", "skips", "4ths", "5ths".
@@ -836,7 +1039,7 @@ fn generate(lesson: &Lesson, items: &[Item], needs: &[f64], moves: u8, rng: &mut
                 if run >= 4 && size > 0 && last_move.is_some_and(|m| (m > 0) == (step > 0)) {
                     w *= 0.2;
                 }
-                w * needs.get(i).copied().unwrap_or(1.0).mul_add(3.0, 1.0)
+                w * pick_weight(needs.get(i).copied().unwrap_or(1.0))
             })
             .collect();
         // Only notes from which the key note can still be reached in the notes left.
@@ -1153,6 +1356,93 @@ mod tests {
                 l.name
             );
         }
+    }
+
+    #[test]
+    fn the_report_says_where_the_player_is_and_why() {
+        let lesson = &LESSONS[0];
+        let (c, d, e) = (item(lesson, C4, 0), item(lesson, C4 + 1, 0), item(lesson, C4 + 2, 0));
+        // C and D secure; E right but slow (2 s): F4 waits for E.
+        let mut history: Vec<Attempt> = (0..6)
+            .flat_map(|p| {
+                [
+                    attempt(c, p, true, 600.0),
+                    attempt(d, p, true, 700.0),
+                    attempt(e, p, true, 2000.0),
+                ]
+            })
+            .collect();
+        let report = Trainer::new(&history, 0, 1).report(1_000);
+        assert_eq!(report.level, 0);
+        assert_eq!(report.steps[0].adds, "C4, D4, E4 in steps");
+        assert_eq!(report.steps[1].adds, "F4");
+        assert_eq!(report.steps[3].adds, "skips (3rds)");
+        assert_eq!(report.steps[0].reached_ms, None);
+        let names: Vec<&str> = report.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["C4", "D4", "E4"]);
+        let row = &report.items[2];
+        assert!(row.in_step && !row.secure);
+        assert_eq!((row.tries, row.counted, row.right), (6, 6, Some(1.0)));
+        assert_eq!(row.median_secs, Some(2.0));
+        assert!(row.weight > report.items[0].weight, "the slow note is wanted more");
+        // E quick now: F4 comes in, dated by the phrase that did it.
+        history.push(Attempt {
+            t_ms: 5_000,
+            ..attempt(e, 7, true, 500.0)
+        });
+        history.extend((8..14).map(|p| attempt(e, p, true, 500.0)));
+        let report = Trainer::new(&history, 0, 1).report(9_000);
+        assert_eq!(report.level, 1);
+        assert_eq!(report.steps[1].reached_ms, Some(1_000));
+        assert_eq!(report.items.len(), 4, "F4 is listed, untried");
+        assert_eq!((report.items[3].name.as_str(), report.items[3].tries), ("F4", 0));
+    }
+
+    #[test]
+    fn a_box_goes_up_only_when_due() {
+        let at = |t_ms, correct| Attempt {
+            t_ms,
+            item: "treble C4".to_owned(),
+            phrase: 1,
+            paced: false,
+            correct,
+            ms: Some(500.0),
+            wrong_key: None,
+        };
+        let mut s = Stats::default();
+        // Six right in a few seconds: box 1 (2 minutes), not a week.
+        for t in 0..6 {
+            s.add(&at(t * 1_000, true));
+        }
+        assert_eq!((s.level, s.due_ms), (1, 120_000));
+        // Right again once due: box 2 (10 minutes from then).
+        s.add(&at(130_000, true));
+        assert_eq!((s.level, s.due_ms), (2, 730_000));
+        // Wrong at any time: down two, due at once.
+        s.add(&at(131_000, false));
+        assert_eq!((s.level, s.due_ms), (0, 131_000));
+    }
+
+    #[test]
+    fn days_add_up_newest_first() {
+        let note = |date: &str, paced, correct, ms| DayNote {
+            date: date.to_owned(),
+            paced,
+            correct,
+            ms,
+        };
+        let d = days([
+            note("2026-12-01", false, true, Some(800.0)),
+            note("2026-12-02", false, false, Some(3000.0)),
+            note("2026-12-01", false, true, Some(1200.0)),
+            note("2026-12-01", true, true, Some(20.0)),
+            note("2026-12-01", true, false, None),
+        ]);
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[0].date, "2026-12-02");
+        let first = &d[1];
+        assert_eq!((first.waiting, first.right, first.paced, first.on_time), (2, 2, 2, 1));
+        assert_eq!(first.median_secs, Some(1.2));
     }
 
     #[test]

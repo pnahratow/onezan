@@ -342,6 +342,42 @@ pub fn readings(path: &Path) -> Vec<crate::reading::Attempt> {
     })
 }
 
+/// The sight-reading trainer's notes in the history at `path`, a day each (local dates), newest
+/// first. Empty when there are none.
+pub fn reading_days(path: &Path) -> Vec<crate::reading::Day> {
+    let read = || -> rusqlite::Result<Vec<crate::reading::DayNote>> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let has: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'readings')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has {
+            return Ok(Vec::new());
+        }
+        let mut stmt = conn.prepare(
+            "SELECT date(t_ms / 1000, 'unixepoch', 'localtime'), paced, correct, ms FROM readings",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(crate::reading::DayNote {
+                date: r.get(0)?,
+                paced: r.get(1)?,
+                correct: r.get(2)?,
+                ms: r.get(3)?,
+            })
+        })?;
+        rows.collect()
+    };
+    if !path.exists() {
+        return Vec::new();
+    }
+    let notes = read().unwrap_or_else(|e| {
+        log::warn!("practice history: cannot read sight reading in {}: {e}", path.display());
+        Vec::new()
+    });
+    crate::reading::days(notes)
+}
+
 /// The fastest each scale was played clean in `exercise` (its id), by scale name: (clicks a
 /// minute, notes to a click), the most notes a minute.
 pub fn clean_tempos(path: &Path, exercise: &str) -> HashMap<String, (u32, u8)> {
@@ -501,6 +537,11 @@ mod tests {
                 a(2, "treble E4", true)
             ]
         );
+        // A day each: all three on 1970-01-01 (t 1 s), whatever the local zone.
+        let days = reading_days(&path);
+        assert_eq!(days.len(), 1);
+        assert_eq!((days[0].waiting, days[0].right), (3, 2));
+        assert!(days[0].date.starts_with("1970-01-0") || days[0].date.starts_with("1969-12-31"));
     }
 
     #[test]

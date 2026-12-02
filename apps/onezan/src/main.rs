@@ -25,6 +25,7 @@ mod piano;
 mod plugins;
 mod progress;
 mod reading;
+mod reading_view;
 mod report;
 mod session;
 mod settings;

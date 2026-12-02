@@ -18,6 +18,12 @@ from an empty history until F4 came in. Fixed from that first look:
 - Short lines centred; no final double bar on the endless trainer; no "C major chord" in the
   start hint while reading.
 
+**Since then** (same day): a progress window for the trainer ("Progress" next to "Sight
+reading": where you are, what comes next and why, the lesson path, a row a day; DESIGN.md). It
+showed two flaws, fixed: review boxes climbed one per right answer even within seconds (six
+right in a row meant "review in 6 days"; now only an answer once due moves a note up), and the
+phrase count counted phrases made, not read.
+
 **Next**: the hand checks with a real keyboard (QA.md, "The sight-reading trainer"), above all
 the paced mode, which clicks cannot play in time. Then step 5 or the rest of step 4 (ROADMAP.md).
 Small things seen, not done: after a stop the page shows phrases that a restart replaces; Stop
