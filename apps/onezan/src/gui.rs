@@ -346,8 +346,11 @@ struct Notes {
     learn: Learn,
     /// The song put aside while learning something else, back when a song is learned again.
     parked: Option<(Song, PathBuf)>,
-    /// Free play: the instrument's window, nothing judged or counted as practice (`on` is off).
+    /// Free play: what is played is written down (rising notes, or quarters on the staff),
+    /// nothing judged or counted as practice.
     free: bool,
+    /// Free play's notes so far.
+    take: crate::free_play::Take,
 }
 
 /// What onezan is being used to learn: the notes view's three uses.
@@ -428,8 +431,8 @@ impl Feature {
                  the ones so far become secure"
             }
             Self::FreePlay => {
-                "Just play: nothing is judged or counted as practice (what you were learning waits \
-                 where it was)"
+                "Just play: the notes rise from the keys, or are written on the staff, as you play. \
+                 Nothing is judged or counted as practice (what you were learning waits where it was)"
             }
             Self::Instrument => "The instrument's own window, to change its sound (a song playing goes on)",
         }
@@ -447,14 +450,15 @@ impl Notes {
 /// when something else was learned).
 fn notes_from(settings: &Settings) -> Notes {
     let learn = Learn::from_setting(settings.learn.as_deref(), settings.song.is_some());
+    let free = settings.free_play;
     let mut notes = Notes {
-        on: settings.notes_view,
+        on: settings.notes_view || free,
         wait: settings.wait,
         play: settings.play_notes,
         silent: settings.notes_silent,
         staff: settings.staff,
         learn,
-        free: settings.free_play && !settings.notes_view,
+        free,
         ..Notes::default()
     };
     if let Some(path) = &settings.song {
@@ -737,8 +741,8 @@ impl App {
                 pedal_clicked = pedal_item(ui, pedal);
                 // What onezan is for now, chosen from its main features.
                 let current = match (notes_view, free) {
-                    (true, _) => Feature::Learn(learn),
-                    (false, true) => Feature::FreePlay,
+                    (_, true) => Feature::FreePlay,
+                    (true, false) => Feature::Learn(learn),
                     (false, false) => Feature::Instrument,
                 };
                 let r = mode_button(ui, notes_view, &notes_label).on_hover_text(
@@ -1617,26 +1621,40 @@ impl App {
                 let (hit, all) = r.score();
                 format!("Edit instrument · {learn} ▶ {hit}/{all}")
             }
-            _ if self.notes.on => learn.to_owned(),
             _ if self.notes.free => Feature::FreePlay.name().to_owned(),
+            _ if self.notes.on => learn.to_owned(),
             _ => Feature::Instrument.name().to_owned(),
         }
     }
 
     /// Switches to `feature`: the instrument's window (what was learned goes on), free play (the
-    /// same window, the run stopped, nothing judged), or something to learn. Moving between songs, scales and reading stops the run; a song is put aside,
+    /// notes view writing down what is played, the run stopped, nothing judged), or something
+    /// to learn. Moving between songs, scales and reading stops the run; a song is put aside,
     /// not closed, and comes back when songs are learned again.
     fn set_feature(&mut self, feature: Feature) {
+        let was_free = self.notes.free;
         self.notes.free = feature == Feature::FreePlay;
-        let Feature::Learn(learn) = feature else {
-            if self.notes.free {
-                self.stop_run();
+        let learn = match feature {
+            Feature::Learn(l) => l,
+            Feature::FreePlay => {
+                if !was_free {
+                    // The trainer stops while free play goes on, and starts again after.
+                    if self.notes.reading.is_some() {
+                        self.set_reading(false);
+                    }
+                    self.stop_run();
+                    self.notes.take = crate::free_play::Take::default();
+                }
+                self.notes.on = true;
+                return;
             }
-            self.notes.on = false;
-            return;
+            Feature::Instrument => self.notes.learn,
         };
-        self.notes.on = true;
+        self.notes.on = feature != Feature::Instrument;
         if learn == self.notes.learn {
+            if was_free && learn == Learn::Reading {
+                self.set_reading(true);
+            }
             return;
         }
         self.stop_run();
@@ -1684,6 +1702,16 @@ impl App {
             })
             .collect();
         pressed.extend(self.newly_pressed_by_mouse().into_iter().map(|k| (k, None, 0.0)));
+        if self.notes.free {
+            let (take, keys, mouse) = (&mut self.notes.take, &self.keys, self.mouse_key);
+            take.advance(time, bpm);
+            for (key, _, ago) in pressed {
+                take.press(key, ago, bpm);
+            }
+            take.release_up(|k| keys.held(k) || mouse == Some(k));
+            ctx.request_repaint();
+            return;
+        }
 
         // A run of another song (the scale or song changed) stops.
         let stale = self
@@ -1872,6 +1900,10 @@ impl App {
             .keyboard
             .as_ref()
             .map_or_else(Vec::new, |(r, range)| keyboard::key_spans(*r, range.clone()));
+        if self.notes.free {
+            self.free_view(&painter, area, &spans, bpm, time);
+            return;
+        }
         let run = self.notes.run.as_ref();
         let pal = crate::palette::of_painter(&painter);
         let Some(song) = run.map(|r| Cow::Borrowed(&r.song)).or_else(|| self.falling_song()) else {
@@ -1890,7 +1922,7 @@ impl App {
         if staff {
             self.draw_page(&painter, area, &song, run, beat);
         } else {
-            waterfall::draw(&painter, area, &spans, &song, run, beat, bpm, time);
+            waterfall::draw(&painter, area, &spans, &song, run, beat, bpm, time, false);
         }
         // Over the falling notes in the middle; in the strip above the staff, smaller.
         let at = if staff {
@@ -1948,12 +1980,47 @@ impl App {
         }
     }
 
+    /// Free play: what was played, rising from the keys at the tempo, or as quarters on the
+    /// staff; how it works until something is played.
+    fn free_view(&self, painter: &egui::Painter, area: egui::Rect, spans: &[(u8, f32, f32)], bpm: f64, time: f64) {
+        let take = &self.notes.take;
+        let staff = self.notes.staff;
+        if staff {
+            self.draw_page(painter, area, &take.staff(), None, take.next_slot());
+        } else {
+            waterfall::draw(painter, area, spans, &take.rising(), None, take.beat(), bpm, time, true);
+        }
+        if !take.is_empty() {
+            return;
+        }
+        let (at, text) = if staff {
+            (
+                egui::pos2(area.center().x, STAFF_STRIP.mul_add(0.5, area.top())),
+                "Play: each note or chord is written down as a quarter note",
+            )
+        } else {
+            (
+                area.center(),
+                "Play: the notes rise from the keys, at the metronome's tempo",
+            )
+        };
+        painter.text(
+            at,
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(20.0),
+            crate::palette::of_painter(painter).ink,
+        );
+    }
+
     /// The song on the staff as a page, with the strip above it for messages and, sight
     /// reading, the strip below it for how the notes are going.
     fn draw_page(&self, painter: &egui::Painter, area: egui::Rect, song: &Song, run: Option<&Run>, beat: f64) {
         // The key: the trainer's phrase's, the scale's, or the one the file gives (none: C
         // major's).
         let sig = match (&self.notes.song, self.preview) {
+            // Free play has no key: C major's, accidentals as played.
+            _ if self.notes.free => 0,
             _ if self.notes.reading.is_some() => song.keys.first().map_or(0, |k| k.1),
             (Some((s, _)), _) => s.key.map_or(0, |k| k.sharps),
             (None, Preview::Scale(s)) => s.key_signature(),
@@ -2046,6 +2113,10 @@ impl App {
     }
 
     fn notes_controls(&mut self, ui: &mut egui::Ui) {
+        if self.notes.free {
+            self.free_controls(ui);
+            return;
+        }
         let mut start = false;
         let (mut pick, mut close, mut key_scale) = (false, false, None);
         let learn = self.notes.learn;
@@ -2097,6 +2168,23 @@ impl App {
         if let Some(p) = key_scale {
             self.preview = p;
         }
+    }
+
+    /// Free play: the view, and Clear.
+    fn free_controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.set_min_width(ui.available_width());
+            self.view_choice(ui, false);
+            ui.separator();
+            if ui
+                .add_enabled(!self.notes.take.is_empty(), egui::Button::new("Clear"))
+                .on_hover_text("Start again with nothing written")
+                .clicked()
+            {
+                self.notes.take = crate::free_play::Take::default();
+            }
+            ui.label(RichText::new("Free play: nothing is judged. Space: the metronome").weak());
+        });
     }
 
     /// Learning a song: its name, key and Close, and Open song…. Returns whether Open song… and
@@ -3342,7 +3430,7 @@ impl eframe::App for App {
         // Space starts and stops the metronome, unless a text field has the keyboard. With the
         // falling notes shown, or a song going on, it starts and stops the song.
         if ctx.input(|i| i.key_pressed(egui::Key::Space)) && !ctx.egui_wants_keyboard_input() {
-            if self.notes.on || self.running() {
+            if (self.notes.on && !self.notes.free) || self.running() {
                 self.toggle_run();
             } else if let Some(m) = self.metronome() {
                 m.set_on(!m.is_on());

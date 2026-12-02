@@ -16,6 +16,7 @@ mod console;
 mod embed;
 mod fingering;
 mod fit;
+mod free_play;
 mod gui;
 mod instrument_state;
 mod keyboard;

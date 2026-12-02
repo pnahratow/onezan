@@ -37,13 +37,16 @@ window, selected buttons.
 ### The feature button (branch `polish-0.3`, 2026-12-02)
 
 Seen on Linux in screenshots: the menu, Learn a song without a song, Learn sight reading, Free
-play.
+play; free play writing mouse-played notes on the staff and rising.
 
 | Check | Linux | Windows |
 |---|---|---|
 | With a song open: Learn scales shows the scale, Learn a song brings the song back (its tempo too) | | |
 | Opening or dropping a MIDI file while learning scales or sight reading switches to Learn a song | | |
 | Free play: a running song or scale stops, nothing is judged, the scales window's time does not grow | | |
+| Free play with a keyboard: notes rise at the BPM, as long as held; chords are one quarter on the staff | | |
+| Free play: a fast run of notes keeps every one, in order; the staff turns its page as it fills | | |
+| Free play, then back to Learn sight reading: the trainer is where it was | | |
 | Edit instrument during a run: it goes on, the button reads "Edit instrument · … ▶ n/m" | | |
 | The choice (and Free play) is remembered at the next start | | |
 | A narrow window: the button shrinks to its icon, the menu still opens | | |

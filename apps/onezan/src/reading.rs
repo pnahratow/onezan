@@ -1149,6 +1149,7 @@ pub fn song_of(phrases: &[Phrase]) -> Song {
         breaks,
         keys,
         endless: true,
+        grand: false,
     }
 }
 

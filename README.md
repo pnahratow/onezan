@@ -49,7 +49,8 @@ replug it: onezan picks it up. Everything can be changed in the window, but noth
 Useful to know:
 
 - The **purple button** in the bar picks what onezan is for: learn a song, learn scales, learn
-  sight reading, free play (nothing judged), or edit the instrument (a song keeps playing while
+  sight reading, free play (nothing judged; what you play rises from the keys or is written on
+  the staff), or edit the instrument (a song keeps playing while
   you change the sound).
 - **Space** starts and stops the metronome (in the falling notes: the song); **T** taps the
   tempo.

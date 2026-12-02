@@ -524,7 +524,14 @@ reading** (the notes view, falling-notes icon; `Learn`, remembered as `learn` in
 three things to learn stops the run; a song is put aside, not closed, while scales or sight
 reading are learned, and comes back with Learn a song (`App::set_feature`). Edit instrument
 leaves what was learned going ("Edit instrument · Learn a song ▶ 3/20"); Free play stops it and
-judges nothing: no run, and the notes count for no scale in the practice history. Learn a song
+judges nothing: no run, and the notes count for no scale in the practice history. Free play keeps
+the notes view and writes down what is played (`free_play::Take`, the user's call, 2026-12-02): a
+clock runs at the metronome's tempo (whether it clicks or not; Space switches it), the falling
+notes turn around and **rise** from the keys at that tempo's speed, each as long as it was held
+(`waterfall::draw` with `rising`), and the staff writes each note, or each chord (struck within
+80 ms), as the next **quarter note** on the grand staff (`Song::grand`), in C major's spelling.
+No rests or other lengths yet: a pause is not written. Clear starts again; switching to free play
+starts empty. Sight reading's trainer stops during free play and starts again after. Learn a song
 without a song says "Open a song"; opening or dropping a MIDI file switches to it. The button is
 in the bar's left part, which is cut off first when the window is narrow. The editor is hidden,
 not closed (X11 unmap / `ShowWindow(SW_HIDE)`), while a notes view shows. In the notes view the bar and the chord line move to the

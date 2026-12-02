@@ -404,11 +404,13 @@ pub fn ledger_lines(step: i32) -> Vec<i32> {
     }
 }
 
-/// The staves `song` needs: the grand staff, or the one staff when only one hand plays.
+/// The staves `song` needs: the grand staff, or the one staff when only one hand plays (and
+/// the song does not ask for both).
 fn staves(song: &Song) -> Vec<Clef> {
     let right = song.notes.iter().any(|n| n.hand == Hand::Right);
     let left = song.notes.iter().any(|n| n.hand == Hand::Left);
     match (right, left) {
+        _ if song.grand => vec![Clef::Treble, Clef::Bass],
         (true, false) => vec![Clef::Treble],
         (false, true) => vec![Clef::Bass],
         _ => vec![Clef::Treble, Clef::Bass],
@@ -988,6 +990,7 @@ mod tests {
             per_beat: 1,
             breaks: Vec::new(),
             endless: false,
+            grand: false,
             keys: Vec::new(),
         }
     }
