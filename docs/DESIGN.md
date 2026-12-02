@@ -66,8 +66,13 @@ apps/onezan/            no command (or `gui`): the window; CLI: list [--all] | m
   piano.rs              the built-in piano, embedded by build.rs (when assets/piano/ has it)
   session.rs            plugin + MIDI watcher + audio started together, with the report sections
   report.rs             the startup report as text
-  gui.rs                the window (egui/eframe, OpenGL, our own event loop): editor, status bar,
-                        keyboard; a message box when the window cannot open (no OpenGL 2.0)
+  gui.rs                the window (egui/eframe, OpenGL, our own event loop): the shell around
+                        the features: editor, status bar, keyboard, chord line, options; a
+                        message box when the window cannot open (no OpenGL 2.0)
+  features/             what onezan is for, one module each (see "Falling notes"): mod.rs the
+                        Feature trait and the shared controls' rules; practice.rs runs (shared);
+                        song.rs, scales.rs, sight_reading.rs, free.rs
+  widgets.rs            small pieces the shell and the features share (window, toggle, star)
   last_error.rs         the logger (env_logger), keeping the last error: eframe only logs why the
                         window could not open
   embed.rs              the child window holding the plugin's editor (X11 on Linux, HWND on
@@ -355,7 +360,7 @@ about 0.2 s so it fits 300 BPM).
 - `Metronome` (shared, atomics): on/off, BPM (20 to 300), volume (0 to 1, linear; default 0.6),
   sound, and `play_sample()` (one click now, metronome on or off, to try a sound).
 - Window: in the status bar's right part, a metronome button (a drawn metronome icon, highlighted while it runs) and a BPM field (drag, scroll or
-  type). Volume and sound are in the options window; changing either plays a sample click. Space starts and stops it. A Tap button (or T) sets the
+  type), for the feature shown (each keeps its own tempo, see "Falling notes"). Volume and sound are in the options window; changing either plays a sample click. Space starts and stops it where the feature has no runs. A Tap button (or T) sets the
   tempo from the average of the last 5 taps; a pause over 3.2 s starts a new count; the beat
   is not moved onto the taps (`TapTempo`). On purpose nothing more: the user wants no beats per bar,
   accents or beat LEDs (an earlier version had them).
@@ -517,33 +522,65 @@ their own colours in both; the feature button's violet works on both.
 The user's idea: use the space the plugin's editor takes for the "falling notes" way of learning
 a piece, as piano videos and games show it, mainly to learn songs from MIDI files. The bar's
 feature button (`mode_button`: filled violet, with a drawn icon and ⏷, right after the pedal
-light) names what onezan is for now and opens a menu of its main features (`Feature`,
-`feature_menu`, the user's call, 2026-12-02): **Learn a song**, **Learn scales**, **Learn sight
-reading** (the notes view, falling-notes icon; `Learn`, remembered as `learn` in the settings),
-**Free play** and **Edit instrument** (the instrument's window, sliders icon). Moving between the
-three things to learn stops the run; a song is put aside, not closed, while scales or sight
-reading are learned, and comes back with Learn a song (`App::set_feature`). Edit instrument
-leaves what was learned going ("Edit instrument · Learn a song ▶ 3/20"); Free play stops it and
-judges nothing: no run, and the notes count for no scale in the practice history. Free play keeps
-the notes view and writes down what is played (`free_play::Take`, the user's call, 2026-12-02): a
-clock runs at the metronome's tempo (whether it clicks or not; Space switches it), the falling
-notes turn around and **rise** from the keys at that tempo's speed, each as long as it was held
-(`waterfall::draw` with `rising`), and the staff writes each note, or each chord (struck within
-80 ms), as the next **quarter note** on the grand staff (`Song::grand`), in C major's spelling.
-No rests or other lengths yet: a pause is not written. Clear starts again; switching to free play
-starts empty. Sight reading's trainer stops during free play and starts again after. Learn a song
-without a song says "Open a song"; opening or dropping a MIDI file switches to it. The button is
-in the bar's left part, which is cut off first when the window is narrow. The editor is hidden,
-not closed (X11 unmap / `ShowWindow(SW_HIDE)`), while a notes view shows. In the notes view the bar and the chord line move to the
-top, so the notes fall straight onto the keys.
+light) names what onezan is for now and opens a menu of its features (`feature_menu`, the user's
+call, 2026-12-02): **Learn a song**, **Learn scales**, **Learn sight reading**, **Free play**
+(the notes view, falling-notes icon), and **Edit instrument** (the instrument's window, sliders
+icon). The button is in the bar's left part, which is cut off first when the window is narrow.
+The editor is hidden, not closed (X11 unmap / `ShowWindow(SW_HIDE)`), while a feature shows. In
+the notes view the bar and the chord line move to the top, so the notes fall straight onto the
+keys.
 
-- **Falling notes or Staff** (the controls row; `staff` in settings.json): the same song and run,
-  drawn as falling notes or in notation (see "The staff"). Never both.
-- **What falls**: a song opened with "Open song…" (rfd, through the desktop portal on Linux; the
-  dialog runs on its own thread) or dropped on the window; else the scale chosen, two octaves
-  hands together up and down, a note per beat, with its fingering on each note. "Close" by its name goes
-  back to the scale. The song's file, the view and the mode are saved in settings.json
-  (`song`, `notes_view`, `wait`); a song that no longer reads is dropped with the reason shown.
+**Features are modules** (`features/`, the user's call, 2026-12-02: "cleanliness and intent",
+removing a feature easy, and a new one getting the shared controls right on its own). Each
+feature (`song.rs`, `scales.rs`, `sight_reading.rs`, `free.rs`) keeps all of its state, its
+windows and its settings section (`features` in settings.json, by id; `feature` names the one
+shown), and implements the `Feature` trait. The shell (`gui.rs`: the bar, the keyboard, the
+chord line, the instrument and its editor, Options) knows none of them by name: it holds them in
+`features::all()`'s order and asks the one shown. **Edit instrument is not a feature** but the
+shell showing the editor over the feature, which goes on behind it ("Edit instrument · Learn a
+song ▶ 3/20"). Switching features leaves the old one (its run stops; sight reading's trainer
+goes, and starts from the history when entered again) and enters the new one. Each shared
+control follows one rule:
+
+- **Tempo** (BPM, Tap, T, the metronome button): each feature with `tempo()` keeps its own; the
+  metronome takes it when the feature is entered, and the feature keeps what the metronome is set
+  to (not during the calibration). A song's tempo no longer carries into sight reading. Opening
+  a song sets the song's tempo to the file's.
+- **The metronome button** only starts and stops the metronome (the user's call, 2026-12-02,
+  reversing the earlier one below). Switching it off while playing along stops the run.
+- **Start, Space, Wait for me, Play the notes, the score**: there when the feature has runs
+  (`practice()`; the shared machinery is `features::Practice`). Space starts and stops the run;
+  without runs (free play), or behind the editor with none going, it starts and stops the
+  metronome.
+- **Falling notes or Staff**: there when the feature has `view()`; each feature keeps its own.
+  Sight reading is always the staff.
+- **The fingering on the keys**: `fingering()`. Scales shows its scale's; a song its key's when
+  its key button is on; sight reading and free play none. The practice history counts the notes
+  for the scale shown.
+- **A dropped file**: opened by the first feature that `opens()` it (songs: .mid, .midi, .kar),
+  which is then shown.
+
+Older settings (one `scale`, `wait`, `staff`, `song`, `learn`, `free_play` ... for all) are read
+once to start each feature as it was left, and never written again (`Settings`, the
+`skip_serializing` fields).
+
+Free play judges nothing: no runs, and the notes count for no scale. It writes down what is
+played (`free_play::Take`, the user's call, 2026-12-02): a clock runs at its tempo (whether the
+metronome clicks or not; Space switches it), the falling notes turn around and **rise** from the
+keys at that tempo's speed, each as long as it was held (`waterfall::draw` with `rising`), and
+the staff writes each note, or each chord (struck within 80 ms), as the next **quarter note** on
+the grand staff (`Song::grand`), in C major's spelling. No rests or other lengths yet: a pause is
+not written. Clear starts again; entering free play starts empty. Learn a song without a song
+says "Open a song"; opening or dropping a MIDI file switches to it.
+
+- **Falling notes or Staff** (the controls row; `view` in the feature's settings): the same song
+  and run, drawn as falling notes or in notation (see "The staff"). Never both.
+- **What falls**: in Learn a song, a song opened with "Open song…" (rfd, through the desktop
+  portal on Linux; the dialog runs on its own thread) or dropped on the window; "Close" by its
+  name leaves none. In Learn scales, the scale chosen (its Scale button in the controls row), two
+  octaves hands together up and down, a note per beat, with its fingering on each note. The
+  song's file, the view and Wait for me are saved in the feature's settings; a song that no
+  longer reads is dropped with the reason shown.
 - **MIDI files** (`Song::from_midi`, the `midly` crate, MIT/Apache, without its rayon feature):
   every channel but drums; beats from the file's ticks (a quarter note is a beat); tempo changes
   are not followed, and the first tempo becomes the metronome's when a song is opened. Hands: a
@@ -556,26 +593,25 @@ top, so the notes fall straight onto the keys.
   block after the callback), so drawing follows the clicks, not a UI timer. A note counts when
   played within 0.15 s of its beat (at most 0.45 beat); late ones turn grey. Score and streak in
   the strip, a summary at the end.
-- **Click on or off**: with a song open, in the notes view the bar's metronome button switches the click (lit:
-  heard), not the metronome: playing along needs its time either way. Unheard, it keeps the time
-  (`Metronome::set_silent`: the beat still counts), only while a run plays along in the notes
-  view; elsewhere, and whenever no song is open, the button starts and stops the metronome
-  as before (and the click is never silenced). Saved as `notes_silent`.
-  Set before the run switches the metronome on, or its first click sounded (found by
-  recording). Checked by recording: clicks on every beat with it, silence without. (First a
-  "Click" checkbox in the strip; the user wanted the existing button instead.)
-- **The scale is not part of the notes view** (the user's decision): it is chosen only with the
-  bar's Scale button and shows on the keyboard as everywhere, also while a song falls. The strip
-  shows only the song ("Song: name", Close, Open song…). With no song open, the scale chosen falls
-  (unmentioned); a scale chosen never replaces an open song. (Two earlier versions had scale and
-  song buttons in the strip to switch between them; confusing, two places for the scale.)
-- **The song goes on in the instrument's view**: the run is moved on every frame whichever view
-  is shown (`App::tick_run`), so you can switch to the plugin's window and change its sound while
-  the song keeps playing (and judging the keys, and the app's notes sounding). The bar's button
-  then reads "Edit instrument · Learn a song ▶ 3/20"; Space and the metronome button act on the run (start/stop, click
-  on/off) as in the notes view. Checked in a throwaway build: switched views 2 s into a run, the
-  recorded output kept a note on every beat. The window repaints every frame while a run goes
-  (as in the notes view), also with the editor shown.
+- **Click on or off**: with a song open, its row's "Click" checkbox says whether the metronome
+  is heard while playing along: it keeps the time either way. Unheard, it keeps the time
+  (`Metronome::set_silent`: the beat still counts), only while a run plays along; elsewhere the
+  click is never silenced. Saved as the song's `silent`. Set before the run switches the
+  metronome on, or its first click sounded (found by recording). Checked by recording: clicks on
+  every beat with it, silence without. (History: first this checkbox; then the user wanted the
+  bar's metronome button to switch the click in the notes view; on 2026-12-02 the user chose one
+  meaning for that button, so the checkbox is back.)
+- **The scale belongs to Learn scales** (the user's call, 2026-12-02, reversing the earlier "the
+  scale is not part of the notes view": the bar's Scale button showed its fingering in every
+  feature, and the exercise's hands and octaves changed it unseen). The Scale button and the
+  scales window are in Learn scales' controls row. A song shows its key's fingering with its key
+  button; sight reading and free play show none.
+- **The run goes on behind the instrument's window**: the feature is moved on every frame
+  whichever is shown (`Feature::tick`), so you can switch to the plugin's window and change its
+  sound while the song keeps playing (and judging the keys, and the app's notes sounding). The
+  bar's button then reads "Edit instrument · Learn a song ▶ 3/20"; Space stops the run. Checked
+  in a throwaway build: switched views 2 s into a run, the recorded output kept a note on every
+  beat. The window repaints every frame while a run goes, also with the editor shown.
 - **Note names** on the falling notes, at the bottom (above the finger for a scale): a scale's
   notes are spelled by degree (`Scale::letter`: F# major's seventh is E#, Db major has Gb), a
   song's by the MIDI file's first key signature (flats or sharps; `chords::letter_of`), without
@@ -679,7 +715,8 @@ the keyboard shows no scale, and the scale and song controls are hidden.
 - **Playing along** (the metronome): Space starts it with a count-in. A phrase that goes by with
   no key struck at all is not recorded and stops the run ("a line went by unplayed"): the
   player is away, not wrong. A run started after one stopped part-way starts on new phrases.
-- **The progress window** ("Progress", next to "Sight reading"; `Trainer::report`,
+- **The progress window** ("Progress" in sight reading's controls row, shown only while sight
+  reading is; `Trainer::report`,
   `reading_view.rs`): the step and what comes next, with each note of the step still short of
   secure and the rule it is short of ("3 of 6 tries", "86% right first time, needs 90%"); a table
   of notes with each rule met (green) or not (amber), the strength bar, when it is due for
@@ -723,11 +760,11 @@ made on purpose; the startup report's plugin line says what happened.
   the window reads while it writes. Practice time = gaps between presses added up, gaps over 15 s
   (`PAUSE`) left out; worked out when read, so it can change later. A damaged file is moved
   aside and a new one started.
-- **Scales window**: the bar's "Scale: ..." button opens it (an OS window of its own, like the
-  options). All 48 scales with time spent and last played, ordered by learning order or by name
-  (alphabetical); click to show one, "No scale" to clear. A star per row marks favorites: they are
-  listed first, under "Favorites", and kept in settings.json as `favorite_scales` (by name). Re-reads the history every 3 s while
-  open.
+- **Scales window**: Learn scales' "Scale: ..." button opens it (an OS window of its own, like
+  the options; shown only while Learn scales is). All 48 scales with time spent and last played,
+  ordered by learning order or by name (alphabetical); click to choose one, "No scale" to clear.
+  A star per row marks favorites: they are listed first, under "Favorites", and kept in the
+  feature's settings as `favorites` (by name). Re-reads the history every 3 s while open.
 - **Buttons**: every button has a lighter fill and a visible border (brighter on hover, darker
   pressed); toggles (Metronome, Scale, Options, the order) are real buttons that stay highlighted
   while on (`toggle` in `gui.rs`), not egui's frameless `toggle_value`.

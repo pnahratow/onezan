@@ -14,6 +14,7 @@ mod calibration;
 mod chords;
 mod console;
 mod embed;
+mod features;
 mod fingering;
 mod fit;
 mod free_play;
@@ -35,6 +36,7 @@ mod settings;
 mod staff;
 mod tips;
 mod waterfall;
+mod widgets;
 
 use known_plugins::Activity;
 use plugins::{Installed, choose, installed};

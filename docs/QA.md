@@ -41,7 +41,7 @@ play; free play writing mouse-played notes on the staff and rising.
 
 | Check | Linux | Windows |
 |---|---|---|
-| With a song open: Learn scales shows the scale, Learn a song brings the song back (its tempo too) | | |
+| With a song open: Learn scales shows the scale, Learn a song brings the song back (its tempo too) | ✓ | |
 | Opening or dropping a MIDI file while learning scales or sight reading switches to Learn a song | | |
 | Free play: a running song or scale stops, nothing is judged, the scales window's time does not grow | | |
 | Free play with a keyboard: notes rise at the BPM, as long as held; chords are one quarter on the staff | | |
@@ -50,6 +50,23 @@ play; free play writing mouse-played notes on the staff and rising.
 | Edit instrument during a run: it goes on, the button reads "Edit instrument · … ▶ n/m" | | |
 | The choice (and Free play) is remembered at the next start | | |
 | A narrow window: the button shrinks to its icon, the menu still opens | | |
+
+### Features as modules (branch `polish-0.3`, 2026-12-02)
+
+Seen on Linux in screenshots: older settings (sight reading, Wait for me) came back as they were
+and were written in sections; Scales at 114 BPM, Free play and Learn a song at 100, each kept
+across switches; the Scale button and exercise in Learn scales' row only; no fingering in free
+play; a song's key button showing its fingering; Edit instrument during a scale run.
+
+| Check | Linux | Windows |
+|---|---|---|
+| Each feature keeps its own tempo across switches and restarts; opening a song takes the file's tempo | ✓ | |
+| The metronome button only starts and stops the metronome; switching it off while playing along stops the run | | |
+| A song's "Click" off: the run plays along unheard, clicks again when on | | |
+| Learn scales: Scale button, scales window and exercise; the window closes with another feature and opens again on return | | |
+| Sight reading's Progress window likewise | | |
+| Space: starts and stops the run in a feature with runs; the metronome in free play and behind the editor | | |
+| Settings from before (0.2 or an earlier 0.3 build): every feature starts as it was left | ✓ | |
 
 ### The sight-reading trainer (branch `polish-0.3`, 2026-12-02)
 
@@ -129,9 +146,9 @@ Windows). Wording is a first draft: change what reads wrong.
 
 | Check | Linux | Windows |
 |---|---|---|
-| First start: C major's fingering is on the keys, the bar says "Scale: C major" | | ✓ VM |
+| First start: C major's fingering is on the keys; Learn scales' row says "Scale: C major" | | ✓ VM (when it was in the bar) |
 | No keyboard: the line above the keys says "No keyboard yet: plug one in, or click the keys below to try it" | | ✓ VM |
-| Keyboard plugged in: "Play C major: right hand blue, left hand orange. Another scale: Scale"; gone after about 8 notes | | |
+| Keyboard plugged in: "Play C major: right hand blue, left hand orange. Another scale: Scale, in Learn scales"; gone after about 8 notes | | |
 | Then "Space starts the metronome, T taps the tempo"; gone once the metronome runs | | |
 | Then "Learn Song: a MIDI file falls onto the keys, to play along"; gone once Learn Song is opened | | |
 | Then the old line, "Play a chord to see its name and fingering"; the tips do not come back after a restart | | |

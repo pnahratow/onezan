@@ -52,8 +52,10 @@ Useful to know:
   sight reading, free play (nothing judged; what you play rises from the keys or is written on
   the staff), or edit the instrument (a song keeps playing while
   you change the sound).
-- **Space** starts and stops the metronome (in the falling notes: the song); **T** taps the
-  tempo.
+- Each of these keeps its own tempo, view and switches. Learn scales has the **Scale** button
+  (and the scales window); a song can show its key's fingering.
+- **Space** starts and stops the song, scale or reading (in free play: the metronome); **T**
+  taps the tempo.
 - **Options** has the audio output, MIDI timing, the click's sound and a dark or light theme.
 - You can play the on-screen keyboard with the mouse, and click the **Pedal** light to hold the
   sustain pedal.

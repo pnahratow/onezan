@@ -1,0 +1,269 @@
+//! Learn a song: a MIDI file falls onto the keys (or shows on the staff), to play along with or
+//! to play at the player's own pace.
+
+use std::borrow::Cow;
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+use egui::RichText;
+use serde::{Deserialize, Serialize};
+
+use super::practice::{self, Practice, Stage};
+use super::{Cx, Feature, Press, View};
+use crate::fingering::{Exercise, Preview};
+use crate::waterfall::{Run, Song};
+
+#[derive(Default)]
+pub struct SongFeature {
+    /// The song opened, and its file.
+    song: Option<(Song, PathBuf)>,
+    /// Why the last song did not open.
+    note: Option<String>,
+    /// The answer of a file dialog open on a thread of its own.
+    picking: Option<mpsc::Receiver<Option<PathBuf>>>,
+    /// The song's key shows its scale's fingering on the keys.
+    show_key: bool,
+    practice: Practice,
+    view: View,
+    bpm: u32,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches, as the file keeps them"
+)]
+struct Saved {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<PathBuf>,
+    bpm: u32,
+    view: View,
+    wait: bool,
+    play: bool,
+    silent: bool,
+    show_key: bool,
+}
+
+impl Feature for SongFeature {
+    fn id(&self) -> &'static str {
+        "song"
+    }
+
+    fn name(&self) -> &'static str {
+        "Learn a song"
+    }
+
+    fn hint(&self) -> &'static str {
+        "A MIDI file falls onto the keys (or shows on the staff), to play along"
+    }
+
+    fn load(&mut self, saved: Option<&serde_json::Value>, old: &crate::settings::Settings) {
+        let s: Saved = super::section(saved, || Saved {
+            path: old.song.clone(),
+            bpm: old.metronome.bpm.unwrap_or(super::DEFAULT_BPM),
+            view: if old.staff { View::Staff } else { View::Falling },
+            wait: old.wait,
+            play: old.play_notes,
+            silent: old.notes_silent,
+            show_key: false,
+        });
+        if let Some(path) = s.path {
+            match read_song(&path) {
+                Ok(song) => {
+                    // From before sections: the key was shown when its scale was.
+                    let legacy = saved.is_none() && song.key.map(|k| Preview::Scale(k.scale()).name()) == old.scale;
+                    self.show_key = s.show_key || legacy;
+                    self.song = Some((song, path));
+                }
+                Err(e) => self.note = Some(e),
+            }
+        }
+        self.bpm = super::saved_bpm(s.bpm);
+        self.view = s.view;
+        self.practice.wait = s.wait;
+        self.practice.play = s.play;
+        self.practice.silent = s.silent;
+    }
+
+    fn save(&self) -> serde_json::Value {
+        super::to_section(&Saved {
+            path: self.song.as_ref().map(|(_, p)| p.clone()),
+            bpm: self.bpm,
+            view: self.view,
+            wait: self.practice.wait,
+            play: self.practice.play,
+            silent: self.practice.silent,
+            show_key: self.show_key,
+        })
+    }
+
+    fn tick(&mut self, cx: &mut Cx<'_>, presses: &[Press]) {
+        let picked = self.picking.as_ref().and_then(|rx| rx.try_recv().ok());
+        if let Some(answer) = picked {
+            self.picking = None;
+            if let Some(path) = answer
+                && self.open(path, cx)
+            {
+                cx.set_bpm(self.bpm);
+            }
+        }
+        let ahead = self.view == View::Staff;
+        if self.practice.step(cx, presses, ahead, |_| false)
+            && let Some(run) = self.practice.run.as_mut()
+        {
+            // A song is not judged beyond its score.
+            run.verdict.get_or_insert_with(String::new);
+        }
+    }
+
+    fn controls(&mut self, ui: &mut egui::Ui, cx: &mut Cx<'_>) {
+        if let Some((song, path)) = &self.song {
+            ui.label(RichText::new(format!("Song: {}", song.name)).strong())
+                .on_hover_text(path.display().to_string());
+            // The key, when the file says (notation programs write it; recordings often not). A
+            // click shows its scale's fingering on the keys, another click none.
+            if let Some(k) = song.key {
+                crate::widgets::toggle(ui, &mut self.show_key, k.name()).on_hover_text(
+                    "The key the file gives (its first key signature). Click to show its scale's fingering on \
+                     the keys; again for none.",
+                );
+            }
+            let mut heard = !self.practice.silent;
+            if ui
+                .checkbox(&mut heard, "Click")
+                .on_hover_text("The metronome heard while playing along (the notes keep its time either way)")
+                .changed()
+            {
+                self.practice.silent = !heard;
+            }
+            if ui.button("Close").on_hover_text("Close the song").clicked() {
+                self.practice.stop(cx);
+                self.song = None;
+            }
+        }
+        if ui
+            .button("Open song…")
+            .on_hover_text("A MIDI file (.mid); or drop one on the window")
+            .clicked()
+        {
+            self.pick(cx.ctx);
+        }
+        if let Some(note) = &self.note {
+            ui.label(RichText::new(note).color(crate::palette::of(ui.visuals().dark_mode).bad));
+        } else if self.song.is_none() {
+            ui.label(RichText::new("or drop a MIDI file here").weak());
+        }
+    }
+
+    fn draw(&self, painter: &egui::Painter, area: egui::Rect, spans: &[(u8, f32, f32)], cx: &Cx<'_>) {
+        let Some((song, _)) = &self.song else {
+            practice::nothing(painter, area, "Open a song: a MIDI file, or drop one here");
+            return;
+        };
+        let stage = Stage {
+            song: Cow::Borrowed(song),
+            view: self.view,
+            // The key the file gives (none: C major's).
+            sig: song.key.map_or(0, |k| k.sharps),
+            bottom: 0.0,
+            start: "Space".to_owned(),
+            idle: false,
+            live: None,
+        };
+        practice::draw(painter, area, spans, &self.practice, &stage, cx);
+    }
+
+    fn view(&mut self) -> Option<&mut View> {
+        Some(&mut self.view)
+    }
+
+    fn tempo(&mut self) -> Option<&mut u32> {
+        Some(&mut self.bpm)
+    }
+
+    fn practice(&self) -> Option<&Practice> {
+        Some(&self.practice)
+    }
+
+    fn practice_mut(&mut self) -> Option<&mut Practice> {
+        Some(&mut self.practice)
+    }
+
+    fn new_run(&mut self, wait: bool, _cx: &mut Cx<'_>) -> Option<Run> {
+        self.song.as_ref().map(|(song, _)| Run::new(song.clone(), wait))
+    }
+
+    fn fingering(&self) -> (Preview, Exercise) {
+        let key = self.song.as_ref().and_then(|(s, _)| s.key).filter(|_| self.show_key);
+        (
+            key.map_or(Preview::Off, |k| Preview::Scale(k.scale())),
+            Exercise::default(),
+        )
+    }
+
+    fn widen(&self, range: RangeInclusive<u8>) -> RangeInclusive<u8> {
+        let notes = self.song.as_ref().map_or(&[][..], |(s, _)| s.notes.as_slice());
+        notes.iter().fold(range, |r, n| crate::keyboard::widen(&r, n.key))
+    }
+
+    fn opens(&self, path: &Path) -> bool {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| ["mid", "midi", "kar"].iter().any(|m| e.eq_ignore_ascii_case(m)))
+    }
+
+    /// Reads the song at `path`, shows it, and takes its tempo.
+    fn open(&mut self, path: PathBuf, cx: &mut Cx<'_>) -> bool {
+        match read_song(&path) {
+            Ok(song) => {
+                self.practice.stop(cx);
+                if let Some(bpm) = song.bpm {
+                    self.bpm = bpm;
+                }
+                self.show_key = false;
+                self.song = Some((song, path));
+                self.note = None;
+                true
+            }
+            Err(e) => {
+                self.note = Some(e);
+                false
+            }
+        }
+    }
+}
+
+impl SongFeature {
+    /// Asks for a song in the system's file dialog, on a thread of its own so the window keeps
+    /// drawing; [`Feature::tick`] receives the answer.
+    fn pick(&mut self, ctx: &egui::Context) {
+        if self.picking.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        let started = std::thread::Builder::new().name("song dialog".into()).spawn(move || {
+            let path = rfd::FileDialog::new()
+                .set_title("Open a song")
+                .add_filter("MIDI files", &["mid", "midi", "kar"])
+                .pick_file();
+            let _ = tx.send(path);
+            ctx.request_repaint();
+        });
+        match started {
+            Ok(_) => self.picking = Some(rx),
+            Err(e) => self.note = Some(format!("no file dialog: {e}")),
+        }
+    }
+}
+
+/// Reads a MIDI file as a song, named after the file.
+fn read_song(path: &Path) -> Result<Song, String> {
+    let name = path
+        .file_stem()
+        .map_or_else(|| "song".to_owned(), |s| s.to_string_lossy().into_owned());
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    Song::from_midi(&bytes, &name).map_err(|e| format!("{name}: {e}"))
+}

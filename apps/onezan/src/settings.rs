@@ -7,6 +7,7 @@
 //! so nothing the user wrote by hand is lost.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -18,8 +19,17 @@ use std::{fs, io};
 )]
 pub struct Settings {
     pub metronome: MetronomeSettings,
-    /// The fingering shown, by name ("D major", or "none"); missing (a first start): C major.
+    /// The feature shown (its id: "song", "scales", "reading", "free"); missing: from `learn`
+    /// and `free_play` of older settings.
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+    /// Each feature's own settings, by its id, as it keeps them (see `features`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub features: BTreeMap<String, serde_json::Value>,
+    // The fields marked `skip_serializing` are what the features kept here before they had
+    // sections of their own: read from older files, to start each as it was left; never written.
+    /// The fingering shown, by name ("D major", or "none"); missing (a first start): C major.
+    #[serde(skip_serializing)]
     pub scale: Option<String>,
     /// The window's inner size in points.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -40,29 +50,29 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub favorite_instruments: Vec<String>,
     /// The scales starred in the scales window (by name, "D major"), listed first there.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing)]
     pub favorite_scales: Vec<String>,
-    /// The falling notes are shown in place of the instrument's own window.
+    /// The feature is shown, not the instrument's own window.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub notes_view: bool,
     /// The falling notes wait at the keys until played.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing)]
     pub wait: bool,
     /// The app plays the falling notes through the instrument.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing)]
     pub play_notes: bool,
     /// Playing along without hearing the metronome.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing)]
     pub notes_silent: bool,
     /// The notes view shows the song on the staff instead of falling notes.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing)]
     pub staff: bool,
     /// What is being learned: "song", "scales" or "reading" (the purple button). Missing: the
     /// song when one is saved, else scales.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub learn: Option<String>,
     /// Free play (nothing judged) was on.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing)]
     pub free_play: bool,
     /// "light"; missing: dark.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -71,19 +81,19 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub piano_volume: Option<f32>,
     /// The song opened last (a MIDI file); missing: the scale falls.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub song: Option<PathBuf>,
     /// The tips above the keyboard that were done (`scale`, `metronome`, `learn_song`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tips_done: Vec<String>,
     /// The scale exercise's hands ("right hand", "contrary motion", ...); missing: together.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub exercise_hands: Option<String>,
     /// The scale exercise's octaves (1 to 4); missing: 2.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub exercise_octaves: Option<u8>,
     /// The scale exercise's notes to a click (1 to 4); missing: 1.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub exercise_per_beat: Option<u8>,
     /// How late the player's notes arrive after the click heard, in ms (timing calibration);
     /// missing: not calibrated (0).
@@ -257,7 +267,11 @@ mod tests {
                 volume: Some(0.5),
                 sound: Some("Woodblock".into()),
             },
-            scale: Some("D major".into()),
+            feature: Some("scales".into()),
+            features: BTreeMap::from([(
+                "scales".to_owned(),
+                serde_json::json!({ "scale": "D major", "bpm": 72 }),
+            )]),
             window: Some([1200.0, 760.0]),
             instrument: Some("ABCD".into()),
             midi: Some("Keystation".into()),
@@ -267,23 +281,30 @@ mod tests {
             }),
             midi_timing: Some("exact".into()),
             favorite_instruments: vec!["ABCD".into(), "built-in-piano".into()],
-            favorite_scales: vec!["D major".into()],
             notes_view: true,
-            wait: true,
-            play_notes: true,
-            notes_silent: true,
-            staff: true,
-            learn: Some("reading".into()),
-            free_play: true,
             theme: Some("light".into()),
             piano_volume: Some(0.7),
-            song: Some(PathBuf::from("/songs/Für Elise.mid")),
             tips_done: vec!["scale".into(), "metronome".into()],
-            exercise_hands: Some("contrary motion".into()),
-            exercise_octaves: Some(1),
-            exercise_per_beat: Some(2),
             timing_offset_ms: Some(23.0),
+            ..Settings::default()
         }
+    }
+
+    #[test]
+    fn what_features_kept_before_their_sections_is_read_not_written() {
+        let path = temp("old keys");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            r#"{ "scale": "D major", "learn": "reading", "wait": true, "song": "/a.mid" }"#,
+        )
+        .unwrap();
+        let (_, s) = Store::load(&path);
+        assert_eq!(s.scale.as_deref(), Some("D major"));
+        assert_eq!(s.learn.as_deref(), Some("reading"));
+        assert!(s.wait);
+        assert_eq!(s.song, Some(PathBuf::from("/a.mid")));
+        assert_eq!(serde_json::to_string(&s).unwrap(), r#"{"metronome":{}}"#);
     }
 
     #[test]
@@ -293,30 +314,17 @@ mod tests {
         fs::write(&path, include_str!("../fixtures/settings-0.1.json")).unwrap();
         let (_, s) = Store::load(&path);
         let expected = Settings {
+            metronome: sample().metronome,
+            scale: Some("D major".into()),
+            window: Some([1200.0, 760.0]),
             instrument: Some("built-in-piano".into()),
             midi: Some("SWISSONIC EasyKeys49:SWISSONIC EasyKeys49 MIDI 1".into()),
             audio: Some(AudioSetting {
                 backend: "JACK".into(),
                 device: "default".into(),
             }),
-            favorite_instruments: Vec::new(),
-            favorite_scales: Vec::new(),
-            notes_view: false,
-            wait: false,
-            play_notes: false,
-            notes_silent: false,
-            staff: false,
-            learn: None,
-            free_play: false,
-            theme: None,
-            piano_volume: None,
-            song: None,
-            tips_done: Vec::new(),
-            exercise_hands: None,
-            exercise_octaves: None,
-            exercise_per_beat: None,
-            timing_offset_ms: None,
-            ..sample()
+            midi_timing: Some("exact".into()),
+            ..Settings::default()
         };
         assert_eq!(s, expected);
         assert!(path.exists(), "the file was moved aside");
@@ -384,7 +392,7 @@ mod tests {
     fn the_file_is_readable_json() {
         let text = serde_json::to_string_pretty(&sample()).unwrap();
         assert!(text.contains(r#""bpm": 90"#));
-        assert!(text.contains(r#""scale": "D major""#));
+        assert!(text.contains(r#""scale": "D major""#), "{text}");
         // Nothing is written for what was never set.
         assert_eq!(
             serde_json::to_string(&Settings::default()).unwrap(),

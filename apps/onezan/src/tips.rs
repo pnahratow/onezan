@@ -30,7 +30,9 @@ impl Tip {
     pub fn text(self, scale: &str) -> String {
         match self {
             Self::Keyboard => "No keyboard yet: plug one in, or click the keys below to try it".to_owned(),
-            Self::Scale => format!("Play {scale}: right hand blue, left hand orange. Another scale: Scale"),
+            Self::Scale => {
+                format!("Play {scale}: right hand blue, left hand orange. Another scale: Scale, in Learn scales")
+            }
             Self::Metronome => "Space starts the metronome, T taps the tempo".to_owned(),
             Self::LearnSong => "The purple button: learn a song, scales or sight reading".to_owned(),
         }
