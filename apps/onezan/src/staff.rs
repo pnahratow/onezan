@@ -268,6 +268,12 @@ impl Page<'_> {
         (first, last)
     }
 
+    /// A system's staff lines, top line to bottom line, from its start to its end.
+    fn bounds(&self, sys: &System) -> Rect {
+        let (first, bottom) = self.span(sys.top);
+        Rect::from_min_max(pos2(sys.left, first), pos2(sys.right, bottom))
+    }
+
     /// The notes from beat `from` up to `to`, with their heads and index.
     fn notes_in(&self, from: f64, to: f64) -> impl Iterator<Item = (usize, &Note, &Head)> {
         self.song
@@ -388,8 +394,17 @@ impl Page<'_> {
 /// song's key changes): lines of whole bars, each starting with its clefs and key signature,
 /// two at a time when they fit. The song's `beat` picks the line being read, with a cursor at
 /// the beat; the page turns a line at a time ([`shown_systems`]). `run` gives each note's
-/// status (played, missed).
-pub fn draw(painter: &Painter, area: Rect, song: &Song, run: Option<&Run>, sig: i8, beat: f64, colours: &Colours) {
+/// status (played, missed). Returns the lines shown: the beat each starts on, and where its
+/// staff lines are (top line to bottom line, the clef to the end).
+pub fn draw(
+    painter: &Painter,
+    area: Rect,
+    song: &Song,
+    run: Option<&Run>,
+    sig: i8,
+    beat: f64,
+    colours: &Colours,
+) -> Vec<(f64, Rect)> {
     painter.rect_filled(area, 0.0, colours.paper);
     let staves = staves(song);
     let count = f32::from(u8::try_from(staves.len()).unwrap_or(2));
@@ -469,10 +484,12 @@ pub fn draw(painter: &Painter, area: Rect, song: &Song, run: Option<&Run>, sig: 
     // when one fills the width, nothing moves (a short last line stays at the left).
     let widest = laid.iter().map(|(_, s, ..)| s.right).fold(left, f32::max);
     let shift = ((area.right() - space - widest) / 2.0).max(0.0);
+    let mut shown = Vec::new();
     for (k, mut sys, changes, sys_sig, warnings) in laid {
         sys.left += shift;
         sys.notes += shift;
         sys.right += shift;
+        shown.push((sys.from, page.bounds(&sys)));
         draw_system(
             painter,
             &page,
@@ -491,6 +508,7 @@ pub fn draw(painter: &Painter, area: Rect, song: &Song, run: Option<&Run>, sig: 
             glyph(painter, space, change_glyph(clef), at, y, colours.ink);
         }
     }
+    shown
 }
 
 /// The beat a bar starts on.

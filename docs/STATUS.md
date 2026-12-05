@@ -64,6 +64,8 @@ notes are in git: `git show 10463f2:docs/STATUS.md`.
 - Falling notes ("Learn Song"): a MIDI file or the chosen scale falls onto the keys, played
   along with the metronome or waiting for each chord.
 - Dark or light theme. Everything is remembered between starts, best effort.
+- Profiles for people sharing a computer: each their own practice history, lessons, metronome,
+  theme, instrument and its sound; audio and keyboard shared (on `polish-0.3`, 2026-12-05).
 - Releases: a Linux tarball and AppImage (glibc 2.30+), a Windows zip; built by GitHub Actions
   from a tag (see BUILDING.md).
 

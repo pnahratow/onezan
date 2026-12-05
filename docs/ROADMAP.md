@@ -57,6 +57,9 @@ Steps, in order:
      now a manual switch, like "Wait for me" (the user's call, 2026-12-01). Open for later: the
      research suggests waiting for new material and the click once it is secure; whether
      onezan should switch, suggest, or leave it is a teaching question to settle then.
+     *Being tried (2026-12-03, the user's call to see it first): each lesson ends with a step
+     on the beat that onezan switches to by itself (DESIGN.md, "On the beat"). Keep or drop
+     after a hand try.*
    - **Volume**: notes and phrases read, per day and in total, shown to the player.
    - Left to a teacher, and said so: posture, fingering, eyes off the hands, tone, ear.
 5. **Later, still for 0.3.0 if it fits**: rhythm (note lengths, rests, rhythm cells as items),

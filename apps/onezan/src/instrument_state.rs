@@ -1,5 +1,6 @@
 //! The instrument's sound between starts: the plugin's own state, saved on quit and restored
-//! after loading, one file per plugin (`<data dir>/instruments/<class id>.state`).
+//! after loading, one file per plugin and profile (`<data dir>/instruments/<class id>.state` for
+//! the first profile, see `profiles` for the others).
 //!
 //! Best effort, never in the way of starting: a missing file means the plugin's default sound; a
 //! damaged one, or one the plugin refuses, is moved aside and the default sound is used. Restoring
@@ -16,14 +17,14 @@ fn state_path(dir: &Path, plugin: &Plugin) -> PathBuf {
     dir.join(format!("{}.state", plugin.class_id()))
 }
 
-fn instruments_dir() -> Option<PathBuf> {
-    data_dir().map(|d| d.join("instruments"))
+fn instruments_dir(profile: &str) -> Option<PathBuf> {
+    data_dir().map(|d| crate::profiles::instruments_dir(&d, profile))
 }
 
-/// Restores the sound saved for `plugin`. Returns what happened, for the startup report
-/// (empty: nothing was saved).
-pub fn restore(plugin: &mut Plugin) -> String {
-    instruments_dir().map_or_else(String::new, |dir| restore_from(&dir, plugin))
+/// Restores the sound the profile `profile` saved for `plugin`. Returns what happened, for the
+/// startup report (empty: nothing was saved).
+pub fn restore(plugin: &mut Plugin, profile: &str) -> String {
+    instruments_dir(profile).map_or_else(String::new, |dir| restore_from(&dir, plugin))
 }
 
 fn restore_from(dir: &Path, plugin: &mut Plugin) -> String {
@@ -57,9 +58,9 @@ fn restore_from(dir: &Path, plugin: &mut Plugin) -> String {
     }
 }
 
-/// Saves `plugin`'s sound for the next start. Problems are logged, never fatal.
-pub fn save(plugin: &Plugin) {
-    if let Some(dir) = instruments_dir() {
+/// Saves `plugin`'s sound for the profile `profile`'s next use. Problems are logged, never fatal.
+pub fn save(plugin: &Plugin, profile: &str) {
+    if let Some(dir) = instruments_dir(profile) {
         save_to(&dir, plugin);
     }
 }

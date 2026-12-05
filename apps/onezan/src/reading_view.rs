@@ -4,7 +4,7 @@
 
 use egui::{Color32, RichText, Ui};
 use onezan_music::reading::{
-    BOX_MINUTES, CURRENT_SHARE, Day, ItemRow, RECENT, Report, SECURE_MIN, SECURE_RIGHT, SECURE_SECS,
+    BEAT_CLEAN, BOX_MINUTES, CURRENT_SHARE, Day, ItemRow, RECENT, Report, SECURE_MIN, SECURE_RIGHT, SECURE_SECS,
 };
 
 /// The theme's colours ([`crate::palette`]): a rule met, short of, and the bars.
@@ -84,6 +84,19 @@ fn next_step(ui: &mut Ui, r: &Report) {
         next.adds.clone()
     };
     ui.label(RichText::new(format!("Next: {what}")).strong());
+    if let Some(b) = r.beat {
+        ui.label(format!(
+            "On the beat now, at {} a minute. Two good lines in a row ({:.0}% on time or better) make the click \
+             faster, two missed ones slower; two good lines at {} finish the lesson. Lines played waiting do \
+             not count here. Now: {} good, {} missed in a row.",
+            b.bpm(),
+            BEAT_CLEAN * 100.0,
+            b.goal_bpm(),
+            b.clean,
+            b.missed
+        ));
+        return;
+    }
     let waiting: Vec<&ItemRow> = r.items.iter().filter(|i| i.in_step && !i.secure).collect();
     if waiting.is_empty() {
         ui.label("Comes in after the next phrase.");

@@ -202,7 +202,8 @@ pub struct Stage<'a> {
 }
 
 /// Draws `practice`'s run (or `stage.song` before one) in `area` with what to do over it.
-/// Returns the strip kept at the bottom of the staff's page.
+/// Returns the strip kept at the bottom of the staff's page, and the staff's lines shown (see
+/// [`page`]).
 pub fn draw(
     painter: &egui::Painter,
     area: egui::Rect,
@@ -210,16 +211,16 @@ pub fn draw(
     practice: &Practice,
     stage: &Stage<'_>,
     cx: &Cx<'_>,
-) -> egui::Rect {
+) -> (egui::Rect, Vec<(f64, egui::Rect)>) {
     let run = practice.run.as_ref();
     let song = run.map_or_else(|| stage.song.as_ref(), |r| &r.song);
     let beat = run.map_or(-song::COUNT_IN, Run::beat);
     let staff = stage.view == View::Staff;
-    let strip = if staff {
+    let (strip, lines) = if staff {
         page(painter, area, song, run, stage.sig, beat, stage.bottom)
     } else {
         waterfall::draw(painter, area, spans, song, run, beat, cx.bpm, cx.time, false);
-        egui::Rect::NOTHING
+        (egui::Rect::NOTHING, Vec::new())
     };
     let pal = crate::palette::of_painter(painter);
     // Over the falling notes in the middle; in the strip above the staff, smaller.
@@ -266,7 +267,7 @@ pub fn draw(
             }
         }
     }
-    strip
+    (strip, lines)
 }
 
 /// A message in the middle of `area` (over the staff: in the strip above it).
@@ -298,7 +299,8 @@ pub fn nothing(painter: &egui::Painter, area: egui::Rect, text: &str) {
 }
 
 /// `song` on the staff as a page in key `sig`, with the strip above it for messages and
-/// `bottom` points kept below it. Returns that bottom strip.
+/// `bottom` points kept below it. Returns that bottom strip, and the lines shown (the beat each
+/// starts on, and where its staff is: see `staff::draw`).
 pub fn page(
     painter: &egui::Painter,
     area: egui::Rect,
@@ -307,7 +309,7 @@ pub fn page(
     sig: i8,
     beat: f64,
     bottom: f32,
-) -> egui::Rect {
+) -> (egui::Rect, Vec<(f64, egui::Rect)>) {
     let pal = crate::palette::of_painter(painter);
     let colours = crate::staff::Colours {
         paper: pal.paper,
@@ -323,8 +325,9 @@ pub fn page(
         egui::pos2(area.left(), area.top() + STAFF_STRIP),
         egui::pos2(area.right(), area.bottom() - bottom),
     );
-    crate::staff::draw(painter, page, song, run, sig, beat, &colours);
-    egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - bottom), area.max)
+    let lines = crate::staff::draw(painter, page, song, run, sig, beat, &colours);
+    let strip = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - bottom), area.max);
+    (strip, lines)
 }
 /// A grade's colour in the palette `pal`.
 const fn grade_colour(pal: &crate::palette::Palette, g: song::Grade) -> Color32 {

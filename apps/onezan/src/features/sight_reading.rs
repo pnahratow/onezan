@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::practice::{self, Practice, Stage};
 use super::{Cx, Feature, Press, View};
 use crate::fit::Fit;
-use onezan_music::reading::{LessonDone, Session};
+use onezan_music::reading::{Beat, LessonDone, Session};
 use onezan_music::song::Run;
 
 /// The strip below the staff: the lesson and its notes, in points.
@@ -32,9 +32,63 @@ pub struct SightReading {
     days: Vec<onezan_music::reading::Day>,
     read: Option<Instant>,
     fit: Fit,
-    /// A lesson just finished, and when (the window's clock): celebrated, then the next
-    /// lesson is shown until the player starts it.
-    finished: Option<(LessonDone, f64)>,
+    /// A card over the music until the player starts: a lesson just finished, or its step on
+    /// the beat just begun.
+    card: Option<Card>,
+    /// The click's tempo the trainer last set (on the beat), so a tempo the player picks
+    /// stays until the trainer moves it.
+    beat_bpm: Option<u32>,
+    /// The line being read last frame (its lesson, and whether a review) and the last step
+    /// on, to see them change; the banner saying so, while it shows.
+    seen: Option<(&'static str, bool)>,
+    seen_news: Option<String>,
+    banner: Option<Banner>,
+}
+
+/// How long a banner shows, in seconds (the last part fading).
+const BANNER: f64 = 3.5;
+
+/// A change worth seeing, said large above the music for a few seconds.
+struct Banner {
+    text: String,
+    kind: Change,
+    /// When (the window's clock).
+    since: f64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Change {
+    /// The line being read reviews an earlier lesson...
+    Review,
+    /// ... or is back in the current one.
+    Back,
+    /// A step on: a new note, a larger move, on the beat, faster or slower.
+    Step,
+}
+
+/// What a card over the music says, and since when (the window's clock).
+#[derive(Clone, Copy)]
+enum Card {
+    /// Celebrated, then the next lesson is shown.
+    Done(LessonDone, f64),
+    /// The same notes, now with the click.
+    Beat(Beat, f64),
+}
+
+impl Card {
+    const fn since(self) -> f64 {
+        match self {
+            Self::Done(_, t) | Self::Beat(_, t) => t,
+        }
+    }
+
+    /// How long before a key starts the next run (the last keys played are not a start).
+    const fn hold(self) -> f64 {
+        match self {
+            Self::Done(..) => CELEBRATE,
+            Self::Beat(..) => 1.0,
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -85,7 +139,14 @@ impl Feature for SightReading {
         let now = crate::progress::now_ms();
         let seed = u64::try_from(now).unwrap_or(1) ^ 0x5EED;
         let trainer = onezan_music::reading::Trainer::new(&history, crate::progress::today_start_ms(), seed);
+        // Waiting for new notes, the click on a lesson's step on the beat.
+        self.practice.wait = trainer.beat().is_none();
+        self.beat_bpm = None;
+        self.seen = None;
+        self.seen_news = None;
+        self.banner = None;
         self.session = Some(Box::new(Session::new(trainer, now)));
+        self.follow_beat(cx);
     }
 
     fn leave(&mut self, cx: &mut Cx<'_>) {
@@ -94,13 +155,14 @@ impl Feature for SightReading {
     }
 
     fn tick(&mut self, cx: &mut Cx<'_>, presses: &[Press]) {
-        if let Some((_, since)) = self.finished {
-            // After the celebration, a key starts the next lesson (the key itself not read).
-            if cx.time - since >= CELEBRATE && !presses.is_empty() && cx.shown {
+        if let Some(card) = self.card {
+            // After a moment, a key starts the next run (the key itself not read).
+            if cx.time - card.since() >= card.hold() && !presses.is_empty() && cx.shown {
                 super::toggle_run(self, cx);
             }
             return;
         }
+        self.follow_beat(cx);
         // Waiting: always ready, the next phrase waits for its first note.
         if cx.shown && self.practice.wait && self.practice.run.is_none() {
             super::toggle_run(self, cx);
@@ -114,12 +176,21 @@ impl Feature for SightReading {
             {
                 r.record_reading(attempts);
             }
-            // A lesson finished ends the run there.
-            session.idle || session.lesson_done.is_some()
+            // A lesson finished, or its step on the beat begun, ends the run there.
+            session.idle || session.lesson_done.is_some() || session.beat_begins.is_some()
         });
-        if let Some(done) = session.lesson_done.take() {
+        let (done, begins) = (session.lesson_done.take(), session.beat_begins.take());
+        self.watch(cx.time);
+        if let Some(done) = done {
             self.practice.stop(cx);
-            self.finished = Some((done, cx.time));
+            self.practice.wait = true;
+            self.card = Some(Card::Done(done, cx.time));
+        }
+        if let Some(beat) = begins {
+            self.practice.stop(cx);
+            self.practice.wait = false;
+            self.card = Some(Card::Beat(beat, cx.time));
+            self.follow_beat(cx);
         }
     }
 
@@ -148,21 +219,34 @@ impl Feature for SightReading {
             bottom: READING_STRIP,
             start: "Space".to_owned(),
             idle: session.idle,
-            live: Some(live),
+            // A banner, while it shows, takes the place of the line above the music.
+            live: (self.banner.is_none() || self.practice.run.is_none()).then_some(live),
         };
-        let strip = practice::draw(painter, area, spans, &self.practice, &stage, cx);
+        let (strip, lines) = practice::draw(painter, area, spans, &self.practice, &stage, cx);
+        if self.card.is_none() {
+            review_lines(painter, &lines, &session.lines());
+        }
         reading_strip(painter, strip, session);
-        if let Some((done, since)) = self.finished {
-            let t = cx.time - since;
-            if t < CELEBRATE {
-                cx.ctx.request_repaint();
-                celebrate(painter, area, done, t);
-            } else {
-                next_lesson(painter, area, done);
+        if let Some(b) = self.banner.as_ref().filter(|_| self.practice.run.is_some()) {
+            cx.ctx.request_repaint();
+            banner(painter, area, b, cx.time);
+        }
+        match self.card {
+            Some(Card::Done(done, since)) => {
+                let t = cx.time - since;
+                if t < CELEBRATE {
+                    cx.ctx.request_repaint();
+                    celebrate(painter, area, done, t);
+                } else {
+                    next_lesson(painter, area, done);
+                }
             }
-        } else {
-            let (lesson, review) = session.reading();
-            lesson_note(painter, area, lesson, review);
+            Some(Card::Beat(beat, _)) => on_the_beat(painter, area, beat),
+            None => {
+                let (lesson, review) = session.reading();
+                let beat = session.trainer.beat().filter(|_| !review);
+                lesson_note(painter, area, lesson, review, beat);
+            }
         }
     }
 
@@ -185,13 +269,67 @@ impl Feature for SightReading {
     }
 
     fn new_run(&mut self, wait: bool, _cx: &mut Cx<'_>) -> Option<Run> {
-        self.finished = None;
+        self.card = None;
         let session = self.session.as_mut()?;
         Some(session.run(wait, crate::progress::now_ms()))
     }
 }
 
 impl SightReading {
+    /// Sees the line being read go from the lesson to a review or back, and a step on, and
+    /// puts up a banner saying so (a step on wins when both come at once).
+    fn watch(&mut self, now: f64) {
+        let Some(session) = &self.session else { return };
+        let (lesson, review) = session.reading();
+        let line = (lesson.name, review);
+        let was = self.seen.replace(line);
+        if was != Some(line) {
+            if review {
+                self.banner = Some(Banner {
+                    text: format!("Review: {}", lesson.name),
+                    kind: Change::Review,
+                    since: now,
+                });
+            } else if was.is_some_and(|(_, r)| r) {
+                self.banner = Some(Banner {
+                    text: format!("Back to {}", lesson.name),
+                    kind: Change::Back,
+                    since: now,
+                });
+            }
+        }
+        if session.news != self.seen_news {
+            self.seen_news.clone_from(&session.news);
+            if let Some(news) = &session.news {
+                self.banner = Some(Banner {
+                    text: news.clone(),
+                    kind: Change::Step,
+                    since: now,
+                });
+            }
+        }
+        if self.banner.as_ref().is_some_and(|b| now - b.since >= BANNER) {
+            self.banner = None;
+        }
+    }
+
+    /// On a lesson's step on the beat, the metronome takes the trainer's tempo whenever the
+    /// trainer moves it (a tempo the player sets stays until then; it changes from the next
+    /// click, so also while a run goes).
+    fn follow_beat(&mut self, cx: &Cx<'_>) {
+        let want = self.session.as_ref().and_then(|s| s.trainer.beat()).map(Beat::bpm);
+        if want == self.beat_bpm {
+            return;
+        }
+        self.beat_bpm = want;
+        if let Some(bpm) = want {
+            self.bpm = bpm;
+            if let Some(m) = &cx.metronome {
+                m.set_bpm(bpm);
+            }
+        }
+    }
+
     /// The progress, in a window of its own: where the player is, why, and what comes next; the
     /// days read.
     fn progress_window(&mut self, cx: &Cx<'_>) {
@@ -348,28 +486,186 @@ fn next_lesson(painter: &egui::Painter, area: egui::Rect, done: LessonDone) {
     );
 }
 
+/// The lines on the page that review an earlier lesson, marked so they are seen coming: a
+/// tint over the line, a bar at its left and the lesson's name above it. `shown`: each line's
+/// first beat and staff (see `staff::draw`); `lines`: each phrase's lesson and whether a review.
+fn review_lines(
+    painter: &egui::Painter,
+    shown: &[(f64, egui::Rect)],
+    lines: &[(&'static onezan_music::reading::Lesson, bool)],
+) {
+    let pal = crate::palette::of_painter(painter);
+    let per_line = f64::from(u32::try_from(onezan_music::reading::PHRASE).unwrap_or(8));
+    for &(from, staff) in shown {
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a line's index")]
+        #[expect(clippy::as_conversions, reason = "no as-free f64 to usize conversion")]
+        let k = (from / per_line).round().max(0.0) as usize;
+        let Some(&(lesson, true)) = lines.get(k) else { continue };
+        let band = egui::Rect::from_min_max(
+            egui::pos2(staff.left() - 14.0, staff.top() - 16.0),
+            egui::pos2(staff.right() + 8.0, staff.bottom() + 14.0),
+        );
+        painter.rect_filled(band, 8.0, pal.cursor.gamma_multiply(0.10));
+        painter.rect_filled(
+            egui::Rect::from_min_size(band.min, egui::vec2(5.0, band.height())),
+            egui::CornerRadius {
+                nw: 0,
+                sw: 8,
+                ne: 0,
+                se: 0,
+            },
+            pal.cursor,
+        );
+        // The name on a tab over the band's top left, clear of the notes and the cursor.
+        let name = painter.layout_no_wrap(
+            format!("Review · {}", lesson.name),
+            egui::FontId::proportional(13.0),
+            pal.paper,
+        );
+        let tab = egui::Rect::from_min_max(
+            egui::pos2(band.left(), band.top() - name.size().y - 6.0),
+            egui::pos2(band.left() + name.size().x + 20.0, band.top()),
+        );
+        painter.rect_filled(
+            tab,
+            egui::CornerRadius {
+                nw: 6,
+                ne: 6,
+                sw: 0,
+                se: 0,
+            },
+            pal.cursor,
+        );
+        painter.galley(egui::pos2(tab.left() + 10.0, tab.top() + 3.0), name, pal.paper);
+    }
+}
+
+/// A change said large in the strip above the music, `b.since` seconds ago against `now`:
+/// popping in, fading at the end.
+fn banner(painter: &egui::Painter, area: egui::Rect, b: &Banner, now: f64) {
+    let pal = crate::palette::of_painter(painter);
+    #[expect(clippy::cast_possible_truncation, reason = "seconds of an animation")]
+    #[expect(clippy::as_conversions, reason = "no as-free f64 to f32 conversion")]
+    let (t, total) = ((now - b.since) as f32, BANNER as f32);
+    let fade = ((total - t) / 0.7).clamp(0.0, 1.0);
+    let pop = 0.15f32.mul_add(1.0 - (t / 0.2).clamp(0.0, 1.0), 1.0);
+    let fill = match b.kind {
+        Change::Review => pal.cursor,
+        Change::Back | Change::Step => pal.good,
+    };
+    let text = painter.layout_no_wrap(
+        b.text.clone(),
+        egui::FontId::proportional(20.0 * pop),
+        pal.paper.gamma_multiply(fade),
+    );
+    let centre = egui::pos2(area.center().x, practice::STAFF_STRIP.mul_add(0.5, area.top()));
+    let pill = egui::Rect::from_center_size(centre, text.size()).expand2(egui::vec2(18.0 * pop, 6.0 * pop));
+    painter.rect_filled(pill, pill.height() / 2.0, fill.gamma_multiply(fade));
+    let corner = egui::pos2(centre.x - text.size().x / 2.0, centre.y - text.size().y / 2.0);
+    painter.galley(corner, text, pal.paper.gamma_multiply(fade));
+}
+
+/// A lesson's step on the beat begun: what changes, over its first page, until the player
+/// starts.
+fn on_the_beat(painter: &egui::Painter, area: egui::Rect, beat: Beat) {
+    let pal = crate::palette::of_painter(painter);
+    painter.rect_filled(area, 0.0, pal.paper.gamma_multiply(0.6));
+    let width = (area.width() - 32.0).min(460.0);
+    let about = painter.layout(
+        format!(
+            "The same notes, now with the click at {} a minute, slower than you read them waiting. \
+             Keep going: a wrong note is fine, stopping is not. Two good lines in a row \
+             (7 of 8 on time) and the click gets faster; clean at {}, the lesson is done.",
+            beat.bpm(),
+            beat.goal_bpm()
+        ),
+        egui::FontId::proportional(14.0),
+        pal.weak,
+        width - 48.0,
+    );
+    let height = about.size().y + 150.0;
+    let card = egui::Rect::from_center_size(area.center(), egui::vec2(width, height));
+    painter.rect_filled(card, 14.0, pal.card);
+    painter.rect_stroke(
+        card,
+        14.0,
+        egui::Stroke::new(1.0, pal.card_edge),
+        egui::StrokeKind::Inside,
+    );
+    let top = card.top() + 22.0;
+    let centre = |y: f32, text: &str, size: f32, colour: egui::Color32| {
+        painter.text(
+            egui::pos2(card.center().x, y),
+            egui::Align2::CENTER_TOP,
+            text,
+            egui::FontId::proportional(size),
+            colour,
+        );
+    };
+    centre(top, "Every note secure", 14.0, pal.good);
+    centre(top + 22.0, "Now on the beat", 24.0, pal.ink);
+    let about_top = top + 62.0;
+    painter.galley(
+        egui::pos2(card.center().x - about.size().x / 2.0, about_top),
+        about.clone(),
+        pal.weak,
+    );
+    centre(
+        about_top + about.size().y + 18.0,
+        "Space or a key to start (four clicks count in)",
+        15.0,
+        pal.cursor,
+    );
+}
+
 /// In the music's upper left, under the line for what to do: the lesson of the line being read
-/// (marked when it reviews an earlier one), and where the hand is (the five-finger position
-/// assumed, so the fingering is known).
-fn lesson_note(painter: &egui::Painter, area: egui::Rect, lesson: &onezan_music::reading::Lesson, review: bool) {
+/// (marked when it reviews an earlier one), where the hand is (the five-finger position
+/// assumed, so the fingering is known), and on the beat, the click's tempo and the way to the
+/// next.
+fn lesson_note(
+    painter: &egui::Painter,
+    area: egui::Rect,
+    lesson: &onezan_music::reading::Lesson,
+    review: bool,
+    beat: Option<Beat>,
+) {
     let pal = crate::palette::of_painter(painter);
     let width = (area.width() * 0.4).clamp(220.0, 380.0);
     let at = egui::pos2(area.left() + 16.0, area.top() + practice::STAFF_STRIP + 4.0);
+    // A review is a tag, filled, so it stands out from the lesson's plain name.
     let (name, colour) = if review {
-        (format!("Review: {}", lesson.name), pal.cursor)
+        (format!("Review: {}", lesson.name), pal.paper)
     } else {
         (lesson.name.to_owned(), pal.ink)
     };
     let title = painter.layout(name, egui::FontId::proportional(14.0), colour, width);
-    let below = at.y + title.size().y + 4.0;
-    painter.galley(at, title, colour);
+    let pad = if review { egui::vec2(8.0, 3.0) } else { egui::Vec2::ZERO };
+    let tag = egui::Rect::from_min_size(at, title.size()).expand2(pad);
+    let inside = egui::pos2(at.x + pad.x, at.y + pad.y);
+    if review {
+        painter.rect_filled(tag.translate(pad), 6.0, pal.cursor);
+    }
+    let below = inside.y + title.size().y + pad.y + 4.0;
+    painter.galley(inside, title, colour);
     let about = painter.layout(
         lesson.hand_position(),
         egui::FontId::proportional(13.0),
         pal.weak,
         width,
     );
+    let after = below + about.size().y + 4.0;
     painter.galley(egui::pos2(at.x, below), about, pal.weak);
+    let below = after;
+    if let Some(b) = beat {
+        let streak = if b.missed > 0 {
+            format!("{} missed", b.missed)
+        } else {
+            format!("{} of {} good in a row", b.clean, onezan_music::reading::BEAT_STREAK)
+        };
+        let text = format!("On the beat: {} a minute, to {}   ·   {streak}", b.bpm(), b.goal_bpm());
+        let line = painter.layout(text, egui::FontId::proportional(13.0), pal.cursor, width);
+        painter.galley(egui::pos2(at.x, below), line, pal.cursor);
+    }
 }
 
 /// While sight reading, below the music: the lesson, each of its notes with how strong it is

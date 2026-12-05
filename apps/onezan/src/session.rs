@@ -26,6 +26,8 @@ pub struct Options {
     /// What was used last time, tried when nothing is given above. Best effort: what no longer
     /// works gives way to the automatic choice.
     pub remembered: Remembered,
+    /// The profile whose saved sounds the instrument uses (see `profiles`).
+    pub profile: String,
 }
 
 /// The choices used last time (from the settings).
@@ -66,7 +68,7 @@ fn load_instrument(opts: &Options) -> Result<(Chosen<Instrument>, String)> {
     let sound = loaded
         .instrument
         .plugin_mut()
-        .map_or_default(crate::instrument_state::restore);
+        .map_or_default(|p| crate::instrument_state::restore(p, &opts.profile));
     let detail = [note, sound]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -111,6 +113,8 @@ pub struct Session {
     instrument: Instrument,
     /// The built-in piano stands in because no plugin could be loaded.
     fallback: bool,
+    /// The profile whose sounds the instrument uses.
+    profile: String,
     /// The startup report: plugin, MIDI in, audio out, timing.
     pub report: Vec<Section>,
     /// The result of the first attempt to open a MIDI port (`None`: no keyboard yet).
@@ -188,6 +192,7 @@ impl Session {
             metronome,
             instrument,
             fallback,
+            profile: opts.profile.clone(),
             report,
             first_midi,
         })
@@ -322,7 +327,7 @@ impl Session {
     /// Saves a plugin's sound for the next start (the built-in piano has none).
     pub fn save_sound(&self) {
         if let Some(p) = self.instrument.plugin() {
-            crate::instrument_state::save(p);
+            crate::instrument_state::save(p, &self.profile);
         }
     }
 

@@ -23,6 +23,7 @@ mod last_error;
 mod palette;
 mod piano;
 mod plugins;
+mod profiles;
 mod progress;
 mod reading_view;
 mod report;
@@ -131,6 +132,7 @@ fn main() -> Result<()> {
             output: None,
             metronome: None,
             remembered: Remembered::default(),
+            profile: profiles::MAIN.to_owned(),
         }),
         Some(Cmd::Gui {
             plugin,
@@ -144,6 +146,7 @@ fn main() -> Result<()> {
             output: None,
             metronome,
             remembered: Remembered::default(),
+            profile: profiles::MAIN.to_owned(),
         }),
         Some(Cmd::List { all }) => {
             list(all);
@@ -173,6 +176,7 @@ fn main() -> Result<()> {
                 output: None,
                 metronome,
                 remembered: Remembered::default(),
+                profile: profiles::MAIN.to_owned(),
             },
             demo,
         ),

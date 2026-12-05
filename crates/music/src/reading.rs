@@ -14,6 +14,9 @@
 //!   ([`LESSONS`]): right hand in C position, steps then skips; the left hand; G and F
 //!   positions; 4ths and 5ths; the whole staff; ledger lines; keys. A lesson's notes come in
 //!   one at a time ([`unlocks`]), each once every note so far is secure.
+//! - **On the beat**: a lesson's last step plays its notes with the click ([`Beat`]), at a tempo
+//!   from the player's own waiting times, stepping up as lines go cleanly (research section
+//!   10.3: waiting for new material, the click once it is secure).
 //! - **Choosing**: a phrase is mostly the current lesson, sometimes an earlier one with the most
 //!   to review; within it, weak and due notes come up more often, secure ones fill in.
 //!
@@ -21,6 +24,7 @@
 //! starts ([`Trainer::new`]), so a better rule later also applies to the past.
 
 use crate::fingering::Hand;
+use crate::ladder::MARKINGS;
 use crate::notation::Clef;
 use crate::song::{Note, Song};
 use std::collections::{HashMap, VecDeque};
@@ -43,6 +47,18 @@ pub const CURRENT_SHARE: f64 = 0.7;
 /// Spaced repetition: after a good answer an item is due again after the interval of its new
 /// box (minutes); a wrong or slow one drops it two boxes.
 pub const BOX_MINUTES: [i64; 7] = [0, 2, 10, 60, 24 * 60, 3 * 24 * 60, 7 * 24 * 60];
+
+/// On the beat: a line is clean with at least this share of its notes on time (7 of 8).
+pub const BEAT_CLEAN: f64 = 7.0 / 8.0;
+/// Clean lines in a row that move the click up a step (and missed lines in a row, down one).
+pub const BEAT_STREAK: u32 = 2;
+/// Steps up from where the click starts; clean there, the lesson is done.
+pub const BEAT_STEPS: usize = 2;
+/// The first click's beat is this much longer than the median time a note took waiting, so it
+/// asks for no more speed than the player has, only for keeping going.
+pub const BEAT_ROOM: f64 = 1.25;
+/// The click starts no faster than this.
+pub const BEAT_START_MAX: u32 = 100;
 
 /// A lesson: one hand, one key, a set of notes and how far the melody may move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,16 +276,18 @@ pub const LESSONS: [Lesson; 15] = [
     },
 ];
 
-/// A step on the way: the lesson, how many of its notes are in, and the largest move.
+/// A step on the way: the lesson, how many of its notes are in, the largest move, and whether
+/// it is played on the beat (with the click) rather than waiting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unlock {
     pub lesson: usize,
     pub notes: usize,
     pub moves: u8,
+    pub beat: bool,
 }
 
 /// Every step through [`LESSONS`] in order: a lesson's first notes together, then one note at
-/// a time, then each larger move.
+/// a time, then each larger move, then all of it on the beat.
 #[must_use]
 pub fn unlocks() -> Vec<Unlock> {
     let mut out = Vec::new();
@@ -280,6 +298,7 @@ pub fn unlocks() -> Vec<Unlock> {
                 lesson,
                 notes,
                 moves: first_move,
+                beat: false,
             });
         }
         for &moves in l.moves.iter().skip(1) {
@@ -287,10 +306,86 @@ pub fn unlocks() -> Vec<Unlock> {
                 lesson,
                 notes: l.notes.len(),
                 moves,
+                beat: false,
             });
         }
+        out.push(Unlock {
+            lesson,
+            notes: l.notes.len(),
+            moves: l.moves.last().copied().unwrap_or(1),
+            beat: true,
+        });
     }
     out
+}
+
+/// Where a lesson's step on the beat is: the click's tempo, as a step of the metronome
+/// markings, and how the last lines went there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Beat {
+    /// The tempo now and the one to finish at, as indices into [`MARKINGS`].
+    rung: usize,
+    goal: usize,
+    /// Clean lines in a row, and missed lines in a row, at this tempo.
+    pub clean: u32,
+    pub missed: u32,
+}
+
+impl Beat {
+    /// Starting from `median_secs`, the median time a note took waiting.
+    fn start(median_secs: f64) -> Self {
+        let want = 60.0 / (median_secs.max(0.1) * BEAT_ROOM);
+        let top = MARKINGS.iter().rposition(|&m| m <= BEAT_START_MAX).unwrap_or(0);
+        let rung = MARKINGS
+            .iter()
+            .rposition(|&m| f64::from(m) <= want)
+            .unwrap_or(0)
+            .min(top);
+        Self {
+            rung,
+            goal: rung.saturating_add(BEAT_STEPS).min(MARKINGS.len().saturating_sub(1)),
+            clean: 0,
+            missed: 0,
+        }
+    }
+
+    /// The click's tempo now.
+    #[must_use]
+    pub fn bpm(self) -> u32 {
+        MARKINGS.get(self.rung).copied().unwrap_or(60)
+    }
+
+    /// The tempo that finishes the lesson, clean.
+    #[must_use]
+    pub fn goal_bpm(self) -> u32 {
+        MARKINGS.get(self.goal).copied().unwrap_or(60)
+    }
+
+    /// Takes in a line: whether it was clean. Returns whether the lesson is done, and what
+    /// changed, to say.
+    fn line(&mut self, clean: bool) -> (bool, Option<String>) {
+        if clean {
+            self.missed = 0;
+            self.clean = self.clean.saturating_add(1);
+            if self.clean < BEAT_STREAK {
+                return (false, None);
+            }
+            self.clean = 0;
+            if self.rung >= self.goal {
+                return (true, None);
+            }
+            self.rung = self.rung.saturating_add(1);
+            return (false, Some(format!("Faster: {} a minute", self.bpm())));
+        }
+        self.clean = 0;
+        self.missed = self.missed.saturating_add(1);
+        if self.missed < BEAT_STREAK || self.rung == 0 {
+            return (false, None);
+        }
+        self.missed = 0;
+        self.rung = self.rung.saturating_sub(1);
+        (false, Some(format!("Slower: {} a minute", self.bpm())))
+    }
 }
 
 /// What is tracked: a note on a staff, and how it is written.
@@ -577,6 +672,8 @@ pub struct Trainer {
     today_from: i64,
     /// Phrases read (judged), all told.
     read_phrases: u64,
+    /// At a lesson's step on the beat: where it is.
+    beat: Option<Beat>,
 }
 
 impl Trainer {
@@ -596,6 +693,7 @@ impl Trainer {
             today_notes: 0,
             today_from,
             read_phrases: 0,
+            beat: None,
         };
         for phrase in attempts.chunk_by(|a, b| a.phrase == b.phrase) {
             t.record(phrase);
@@ -611,7 +709,26 @@ impl Trainer {
             lesson: 0,
             notes: 3,
             moves: 1,
+            beat: false,
         })
+    }
+
+    /// At a lesson's step on the beat: the click's tempo and how the lines go.
+    #[must_use]
+    pub const fn beat(&self) -> Option<Beat> {
+        self.beat
+    }
+
+    /// The median time a note of the current step took, waiting (its items' recent attempts).
+    fn waiting_median(&self) -> Option<f64> {
+        let u = self.unlock();
+        median(
+            Self::items(self.lesson(), u.notes)
+                .iter()
+                .filter_map(|it| self.stats.get(&it.id()))
+                .flat_map(|s| s.recent.iter().filter_map(|&(_, t)| t))
+                .collect(),
+        )
     }
 
     #[must_use]
@@ -658,17 +775,59 @@ impl Trainer {
             }
         }
         let u = self.unlock();
-        let all_secure = Self::items(self.lesson(), u.notes)
-            .iter()
-            .all(|it| self.stats.get(&it.id()).is_some_and(Stats::secure));
-        let more = self.level.saturating_add(1) < self.unlocks.len();
-        if !(all_secure && more) {
+        let items = Self::items(self.lesson(), u.notes);
+        let advance = if u.beat {
+            // On the beat: lines of this lesson played with the click count, nothing else.
+            let ids: Vec<String> = items.iter().map(|it| it.id()).collect();
+            let counts = !attempts.is_empty() && attempts.iter().all(|a| a.paced && ids.contains(&a.item));
+            let beat = self.beat.get_or_insert_with(|| Beat::start(SECURE_SECS));
+            // A history from before lessons ended on the beat went on to later lessons' notes
+            // (the trainer offers none here): that lesson stays done.
+            let known: Vec<String> = LESSONS
+                .iter()
+                .take(u.lesson.saturating_add(1))
+                .flat_map(|l| Self::items(l, l.notes.len()))
+                .map(Item::id)
+                .collect();
+            if attempts.iter().any(|a| !known.contains(&a.item)) {
+                return self.advance(u, attempts);
+            }
+            if !counts {
+                return None;
+            }
+            let on_time = attempts.iter().filter(|a| a.correct).count();
+            let clean = ratio(on_time, attempts.len()) >= BEAT_CLEAN;
+            let (done, say) = beat.line(clean);
+            if !done {
+                return say;
+            }
+            true
+        } else {
+            items
+                .iter()
+                .all(|it| self.stats.get(&it.id()).is_some_and(Stats::secure))
+        };
+        if !advance {
+            return None;
+        }
+        self.advance(u, attempts)
+    }
+
+    /// Moves on from step `u` after `attempts` (the last step stays). Returns what to say.
+    fn advance(&mut self, u: Unlock, attempts: &[Attempt]) -> Option<String> {
+        if self.level.saturating_add(1) >= self.unlocks.len() {
             return None;
         }
         self.level = self.level.saturating_add(1);
         self.reached.push(attempts.last().map_or(0, |a| a.t_ms));
         let next = self.unlock();
         let lesson = self.lesson();
+        self.beat = next
+            .beat
+            .then(|| Beat::start(self.waiting_median().unwrap_or(SECURE_SECS)));
+        if let Some(b) = self.beat {
+            return Some(format!("Now on the beat: {} a minute", b.bpm()));
+        }
         Some(if next.lesson != u.lesson {
             format!("New: {}", lesson.name)
         } else if next.notes > u.notes {
@@ -737,6 +896,7 @@ impl Trainer {
             total_notes: self.total_notes,
             today_notes: self.today_notes,
             phrases: self.read_phrases,
+            beat: self.beat,
         }
     }
 
@@ -750,7 +910,8 @@ impl Trainer {
             .checked_sub(1)
             .and_then(|l| self.unlocks.get(l))
             .is_none_or(|before| before.lesson != current.lesson);
-        if first_step || self.rng.unit() < CURRENT_SHARE {
+        // On the beat, the lesson's own notes only.
+        if first_step || current.beat || self.rng.unit() < CURRENT_SHARE {
             return current;
         }
         // Earlier lessons, as far as they went: the last step reached in each.
@@ -870,6 +1031,9 @@ fn adds(before: Option<&Unlock>, step: &Unlock) -> String {
             .map(|&(d, a)| item(lesson, d, a).name())
             .collect()
     };
+    if step.beat {
+        return "on the beat, with the click".to_owned();
+    }
     match before {
         Some(b) if b.lesson == step.lesson && step.notes > b.notes => names(b.notes).join(", "),
         Some(b) if b.lesson == step.lesson => moves_name(step.moves).to_owned(),
@@ -890,6 +1054,8 @@ pub struct Report {
     pub today_notes: u64,
     /// Phrases read.
     pub phrases: u64,
+    /// At a step on the beat: where it is.
+    pub beat: Option<Beat>,
 }
 
 /// A step on the way through the lessons.
@@ -1245,6 +1411,9 @@ pub struct Session {
     /// The lesson just finished, once: the run stops there, and the page holds the next
     /// lesson's first phrases.
     pub lesson_done: Option<LessonDone>,
+    /// The lesson's step on the beat just began, once: the run (waiting) stops there, to be
+    /// started again with the click.
+    pub beat_begins: Option<Beat>,
     /// The phrases of the run's song, in order; the first `judged` are done.
     phrases: Vec<Phrase>,
     judged: usize,
@@ -1269,6 +1438,7 @@ impl Session {
             phrases: first_phrases(&mut trainer, now_ms),
             trainer,
             lesson_done: None,
+            beat_begins: None,
             judged: 0,
             message: None,
             news: None,
@@ -1285,6 +1455,17 @@ impl Session {
         let current = self.trainer.unlock().lesson;
         let lesson = self.phrases.get(self.judged).map_or(current, |p| p.lesson);
         (LESSONS.get(lesson).unwrap_or(&LESSONS[0]), lesson != current)
+    }
+
+    /// Each line on the page (a phrase, starting [`PHRASE`] beats after the one before): its
+    /// lesson, and whether it reviews an earlier one.
+    #[must_use]
+    pub fn lines(&self) -> Vec<(&'static Lesson, bool)> {
+        let current = self.trainer.unlock().lesson;
+        self.phrases
+            .iter()
+            .map(|p| (LESSONS.get(p.lesson).unwrap_or(&LESSONS[0]), p.lesson != current))
+            .collect()
     }
 
     /// The song of the phrases ready: what the page shows.
@@ -1332,10 +1513,18 @@ impl Session {
             let attempts = attempts_of(phrase, &judged, !run.wait, now_ms);
             self.message = Some(summary(&attempts));
             let before = self.trainer.lesson();
+            let was_beat = self.trainer.beat().is_some();
             if let Some(news) = self.trainer.record(&attempts) {
                 self.news = Some(news);
             }
             out.extend(attempts);
+            if let Some(b) = self.trainer.beat().filter(|_| !was_beat) {
+                // The same notes now with the click: a fresh page, in a run of its own.
+                self.beat_begins = Some(b);
+                self.phrases = first_phrases(&mut self.trainer, now_ms);
+                self.judged = 0;
+                return out;
+            }
             let next = self.trainer.lesson();
             if next.name != before.name {
                 // The lesson ends here: the page turns to the next one's first phrases, read in
@@ -1448,26 +1637,44 @@ mod tests {
                 Unlock {
                     lesson: 0,
                     notes: 3,
-                    moves: 1
+                    moves: 1,
+                    beat: false
                 },
                 Unlock {
                     lesson: 0,
                     notes: 4,
-                    moves: 1
+                    moves: 1,
+                    beat: false
                 },
                 Unlock {
                     lesson: 0,
                     notes: 5,
-                    moves: 1
+                    moves: 1,
+                    beat: false
                 },
                 Unlock {
                     lesson: 0,
                     notes: 5,
-                    moves: 2
+                    moves: 2,
+                    beat: false
                 },
             ]
         );
-        assert_eq!(u.get(4).unwrap().lesson, 1);
+        // Then the lesson on the beat, then the next lesson.
+        assert_eq!(
+            u.get(4).unwrap(),
+            &Unlock {
+                lesson: 0,
+                notes: 5,
+                moves: 2,
+                beat: true
+            }
+        );
+        assert_eq!(u.get(5).unwrap().lesson, 1);
+        assert!(LESSONS.iter().enumerate().all(|(l, _)| {
+            let last = u.iter().rposition(|s| s.lesson == l).unwrap();
+            u.iter().filter(|s| s.lesson == l && s.beat).count() == 1 && u[last].beat
+        }));
         // Every lesson's notes are spelled within two of their letter and keyed sensibly.
         for l in &LESSONS {
             for &(d, a) in l.notes {
@@ -1641,7 +1848,8 @@ mod tests {
             Unlock {
                 lesson: 0,
                 notes: 3,
-                moves: 1
+                moves: 1,
+                beat: false
             }
         );
         // ... a sixth: F4 comes in.
@@ -1654,7 +1862,8 @@ mod tests {
             Unlock {
                 lesson: 0,
                 notes: 4,
-                moves: 1
+                moves: 1,
+                beat: false
             }
         );
         assert_eq!(t.total_notes, 18);
@@ -1770,12 +1979,111 @@ mod tests {
                 .iter()
                 .map(|it| Attempt {
                     t_ms,
+                    paced: u.beat,
                     ..attempt(*it, phrase, true, 700.0)
                 })
                 .collect();
             t.record(&attempts);
         }
         t
+    }
+
+    /// A clean or missed line on the beat in `lesson`.
+    fn beat_line(lesson: &Lesson, phrase: i64, on_time: usize) -> Vec<Attempt> {
+        let items = Trainer::items(lesson, lesson.notes.len());
+        items
+            .iter()
+            .cycle()
+            .take(PHRASE)
+            .enumerate()
+            .map(|(i, it)| Attempt {
+                paced: true,
+                ms: Some(20.0),
+                ..attempt(*it, phrase, i < on_time, 0.0)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_lesson_ends_on_the_beat_at_a_tempo_from_the_waiting_times() {
+        let beat_step = unlocks().iter().position(|u| u.beat).unwrap();
+        // Waiting at 0.7 s a note: one beat of 0.875 s, 68.6 a minute: the click starts at 66.
+        let mut t = trained_to(beat_step, 1_000);
+        let lesson = t.lesson();
+        let b = t.beat().expect("on the beat");
+        assert_eq!((b.bpm(), b.goal_bpm()), (66, 72));
+        // Waiting lines do not count there; a line of another lesson neither.
+        let waiting: Vec<Attempt> = beat_line(lesson, 100, 8)
+            .into_iter()
+            .map(|a| Attempt { paced: false, ..a })
+            .collect();
+        assert_eq!(t.record(&waiting), None);
+        assert_eq!(t.beat().unwrap().clean, 0);
+        // 6 of 8 on time is not clean; two such lines in a row slow the click down a step.
+        assert_eq!(t.record(&beat_line(lesson, 101, 6)), None);
+        assert_eq!(
+            t.record(&beat_line(lesson, 102, 6)).as_deref(),
+            Some("Slower: 63 a minute")
+        );
+        // Two clean lines (7 of 8) in a row speed it up a step, until the goal is played clean.
+        assert_eq!(t.record(&beat_line(lesson, 103, 7)), None);
+        assert_eq!(
+            t.record(&beat_line(lesson, 104, 8)).as_deref(),
+            Some("Faster: 66 a minute")
+        );
+        let mut phrase = 105;
+        for bpm in [69, 72] {
+            assert_eq!(t.record(&beat_line(lesson, phrase, 8)), None);
+            assert_eq!(
+                t.record(&beat_line(lesson, phrase + 1, 8)),
+                Some(format!("Faster: {bpm} a minute"))
+            );
+            phrase += 2;
+        }
+        assert_eq!(t.record(&beat_line(lesson, phrase, 8)), None);
+        let news = t.record(&beat_line(lesson, phrase + 1, 8));
+        assert_eq!(news, Some(format!("New: {}", LESSONS[1].name)));
+        assert_eq!((t.unlock().lesson, t.beat()), (1, None));
+    }
+
+    #[test]
+    fn a_lesson_passed_before_the_beat_step_existed_stays_done() {
+        // A history from before: lesson 1 learnt waiting, then the left hand's first notes.
+        let beat_step = unlocks().iter().position(|u| u.beat).unwrap();
+        let mut history = Vec::new();
+        let mut t = trained_to(beat_step, 1_000);
+        for phrase in 1..=6 {
+            for &(d, a) in LESSONS[0].notes {
+                history.push(attempt(item(&LESSONS[0], d, a), phrase, true, 700.0));
+            }
+        }
+        let left = Trainer::items(&LESSONS[1], LESSONS[1].start);
+        for phrase in 7..=12 {
+            for it in &left {
+                history.push(attempt(*it, phrase, true, 700.0));
+            }
+        }
+        let replayed = Trainer::new(&history, 0, 1);
+        assert_eq!(replayed.unlock().lesson, 1, "{:?}", replayed.unlock());
+        assert_eq!(replayed.beat(), None);
+        // Today, at the beat step, the next lesson's notes are not offered: it holds.
+        assert!(t.beat().is_some());
+        assert!((0..50).all(|_| t.next_phrase(0.0, 1_000).lesson == 0));
+    }
+
+    #[test]
+    fn the_click_starts_where_the_waiting_times_allow() {
+        assert_eq!(
+            Beat::start(1.5).bpm(),
+            40,
+            "slow reading: the slowest marking (32 wanted)"
+        );
+        assert_eq!(
+            Beat::start(0.2).bpm(),
+            BEAT_START_MAX,
+            "fast reading: no faster than 100"
+        );
+        assert_eq!(Beat::start(1.0).bpm(), 48);
     }
 
     /// The lessons of 200 phrases from `t` at `now_ms`.
@@ -1821,8 +2129,8 @@ mod tests {
         let mut session = Session::new(Trainer::new(&[], 0, 3), 0);
         let mut run = session.run(true, 0);
         let mut time = 0.0;
-        let mut done = None;
-        // Every note right and quick, until the first lesson is done.
+        let mut begins = None;
+        // Every note right and quick, waiting, until the lesson goes on the beat.
         for _ in 0..4000 {
             run.look(time);
             let i = run.next_note().unwrap();
@@ -1830,6 +2138,27 @@ mod tests {
             time += 0.8;
             run.advance(None, 1.0, 60.0);
             run.press(key, Some(80), 0.0, 60.0, time);
+            let _ = session.step(&mut run, 1_000);
+            if let Some(b) = session.beat_begins.take() {
+                begins = Some(b);
+                break;
+            }
+        }
+        let begins = begins.expect("the lesson goes on the beat");
+        assert_eq!(session.trainer.lesson().name, LESSONS[0].name);
+        assert_eq!(begins.bpm(), 60, "0.8 s a note waiting: a beat of 1 s");
+        // Then every note on its beat, with the click, until the lesson is done.
+        let mut run = session.run(false, 0);
+        let mut done = None;
+        for tick in 0..40_000u32 {
+            let m = f64::from(tick) * 0.05;
+            run.advance(Some(m), 0.0, 60.0);
+            if let Some(i) = run.next_note()
+                && (run.song.notes[i].beat - run.beat()).abs() < 0.03
+            {
+                let key = run.song.notes[i].key;
+                run.press(key, Some(80), 0.0, 60.0, m);
+            }
             let _ = session.step(&mut run, 1_000);
             if let Some(d) = session.lesson_done.take() {
                 done = Some(d);

@@ -9,9 +9,10 @@ use crate::embed::{Embedded, PixelRect};
 use crate::features::{Cx, Feature, Practice, Press, View, note_off, note_on};
 use crate::fit::Fit;
 use crate::keyboard::{self, KeyLook};
+use crate::profiles::Profiles;
 use crate::progress::Recorder;
 use crate::session::{Options, Remembered, Section, Session, port_name};
-use crate::settings::{MetronomeSettings, Settings, Store};
+use crate::settings::{Files, MetronomeSettings, Settings};
 use crate::tips::{self, Tip};
 use crate::widgets::{star, toggle, toggle_favorite, window};
 use anyhow::{Result, anyhow, bail};
@@ -100,7 +101,9 @@ fn cannot_start(reason: &str) -> String {
 }
 
 fn open(mut opts: Options) -> Result<()> {
-    let (store, settings) = Store::open();
+    let profiles = Profiles::open();
+    let (store, settings) = Files::open(&profiles.current);
+    opts.profile.clone_from(&profiles.current);
     opts.remembered = Remembered {
         plugin: settings.instrument.clone(),
         midi: settings.midi.clone(),
@@ -136,7 +139,7 @@ fn open(mut opts: Options) -> Result<()> {
         Box::new(move |cc| {
             made.set(true);
             let tempo = opts.metronome.is_none();
-            let mut app = App::new(&cc.egui_ctx, &opts, shared, store, settings);
+            let mut app = App::new(&cc.egui_ctx, &opts, shared, (profiles, store), settings);
             // The feature comes back as it was left, at its tempo (unless one was asked for).
             app.with_feature(&cc.egui_ctx, |f, cx| f.enter(cx));
             if tempo {
@@ -320,12 +323,20 @@ struct App {
     opts: Options,
     /// Records the notes played (`None`: no practice history this run).
     recorder: Option<Recorder>,
+    /// Where the keyboard's notes go: the recorder of the profile in use (the keyboard is told
+    /// once, at the start, so a switch of profile changes what is in here).
+    note_sink: NoteSink,
+    /// The people using onezan here, and the one in use.
+    profiles: Profiles,
+    /// The Options window's profile section, between frames.
+    profile_form: ProfileForm,
     /// The scale the recorder was last told about.
     recorded_scale: Option<String>,
     progress_path: Option<PathBuf>,
     /// Its size at the last frame: a desktop that resizes it gets it repainted.
     options_size: Option<egui::Rect>,
-    store: Store,
+    /// The settings files of the profile in use.
+    store: Files,
     /// The settings as read at the start: what cannot be read back now (the metronome without
     /// audio, the keyboard while unplugged) keeps its saved value.
     saved: Settings,
@@ -352,6 +363,49 @@ struct App {
     calibration_note: Option<String>,
 }
 
+/// The built-in piano's volume as saved (1.0: its own level).
+fn piano_volume(settings: &Settings) -> f32 {
+    settings
+        .piano_volume
+        .filter(|v| v.is_finite())
+        .map_or(1.0, |v| v.clamp(0.0, onezan_engine::MAX_PIANO_VOLUME))
+}
+
+/// What every note played on the keyboard is told to, on the MIDI thread: (key, velocity).
+type NoteSink = Arc<Mutex<Option<Box<dyn Fn(u8, u8) + Send + Sync>>>>;
+
+/// Starts recording into the history of the profile `profile`, the keyboard's notes going to
+/// it through `sink`. The recorder and its file (`None`: no history this time; logged).
+fn start_recorder(profile: &str, sink: &NoteSink) -> (Option<Recorder>, Option<PathBuf>) {
+    let path = crate::progress::default_path(profile);
+    let recorder = path.as_deref().and_then(Recorder::start);
+    *sink.lock().unwrap_or_else(PoisonError::into_inner) = recorder
+        .as_ref()
+        .map(|r| -> Box<dyn Fn(u8, u8) + Send + Sync> { Box::new(r.note_sink()) });
+    (recorder, path)
+}
+
+/// The Options window's profile section between frames: what is being typed or asked.
+#[derive(Default)]
+struct ProfileForm {
+    /// The name typed for a new profile.
+    new_name: String,
+    /// The profile being renamed, and the name typed.
+    renaming: Option<(String, String)>,
+    /// The rename field is to take the keyboard (once: asked every frame, it gets no text).
+    focus_rename: bool,
+    /// The profile whose deletion waits to be confirmed.
+    deleting: Option<String>,
+}
+
+/// A change asked for in the profile section or the bar's profile menu.
+enum ProfileAction {
+    Switch(String),
+    Add(String),
+    Rename(String, String),
+    Delete(String),
+}
+
 fn midi_state(c: &MidiChange) -> MidiState {
     match c {
         MidiChange::Connected(p) => MidiState::Connected(p.clone()),
@@ -361,17 +415,26 @@ fn midi_state(c: &MidiChange) -> MidiState {
 }
 
 impl App {
-    fn new(ctx: &egui::Context, opts: &Options, embedded: Shared, store: Store, settings: Settings) -> Self {
+    fn new(
+        ctx: &egui::Context,
+        opts: &Options,
+        embedded: Shared,
+        (profiles, store): (Profiles, Files),
+        settings: Settings,
+    ) -> Self {
         style_buttons(ctx);
         let theme = theme_from_name(settings.theme.as_deref());
         ctx.set_theme(theme);
         crate::staff::install(ctx);
         let keys = Arc::new(Keys::default());
-        let progress_path = crate::progress::default_path();
-        let recorder = progress_path.as_deref().and_then(Recorder::start);
-        if let Some(r) = &recorder {
-            keys.set_note_listener(r.note_sink());
-        }
+        let note_sink = NoteSink::default();
+        let sink = Arc::clone(&note_sink);
+        keys.set_note_listener(move |key, velocity| {
+            if let Some(f) = &*sink.lock().unwrap_or_else(PoisonError::into_inner) {
+                f(key, velocity);
+            }
+        });
+        let (recorder, progress_path) = start_recorder(&profiles.current, &note_sink);
         let repaint = ctx.clone();
         keys.set_waker(move || repaint.request_repaint());
         let midi = Arc::new(Mutex::new(MidiState::Waiting));
@@ -383,10 +446,7 @@ impl App {
         if let Some(m) = session.as_ref().map(Session::metronome) {
             apply_metronome(m, &settings.metronome, opts.metronome.is_none());
         }
-        let piano_volume = settings
-            .piano_volume
-            .filter(|v| v.is_finite())
-            .map_or(1.0, |v| v.clamp(0.0, onezan_engine::MAX_PIANO_VOLUME));
+        let piano_volume = piano_volume(&settings);
         apply_piano_volume(session.as_ref(), piano_volume);
         Self {
             editor,
@@ -416,6 +476,9 @@ impl App {
             menus: MenuLists::default(),
             opts: opts.clone(),
             recorder,
+            note_sink,
+            profiles,
+            profile_form: ProfileForm::default(),
             recorded_scale: None,
             progress_path,
             options_size: None,
@@ -521,6 +584,9 @@ impl App {
         // The tempo is the feature's: without one, no tempo to set.
         let metronome = session.map(|s| Arc::clone(s.metronome())).filter(|_| has_tempo);
         let tap = &mut self.tap;
+        // Only with more than one profile: for one person there is nothing to switch.
+        let profiles = Some(&self.profiles).filter(|p| p.list.len() > 1);
+        let mut profile_pick = None;
         let editing = self.editing;
         let current = if editing {
             Choice::Instrument
@@ -580,8 +646,12 @@ impl App {
                 ui.separator();
             },
             |ui| {
+                if let Some(p) = profiles {
+                    profile_pick = profile_menu(ui, p);
+                    ui.separator();
+                }
                 toggle(ui, options, "Options")
-                    .on_hover_text("Audio output, MIDI timing and the click's sound, in a window of its own");
+                    .on_hover_text("Audio output, MIDI timing, the click's sound and profiles, in a window of its own");
                 if let Some(m) = &metronome {
                     ui.separator();
                     metronome_controls(ui, m, tap);
@@ -590,6 +660,9 @@ impl App {
         );
         if let Some(p) = pick {
             self.apply(p);
+        }
+        if let Some(a) = profile_pick {
+            self.profile_action(ui.ctx(), a);
         }
         match choice {
             Some(Choice::Feature(id)) => self.show_feature(ui.ctx(), id),
@@ -648,6 +721,7 @@ impl App {
             note: self.calibration_note.as_deref(),
         };
         let calibration_action = &mut None;
+        let (profiles, form, profile_action) = (&self.profiles, &mut self.profile_form, &mut None);
         let close = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("options"), builder, |ui, _| {
             let now = ui.ctx().input(|i| i.viewport().inner_rect);
             if now != *size {
@@ -665,28 +739,29 @@ impl App {
                             ui.label("No audio: nothing to set.");
                         }
                     }
-                    let Some(s) = session else { return };
-                    let in_use = |label| {
-                        s.section(label)
-                            .map_or_else(String::new, |sec: &Section| sec.short.clone())
-                    };
-                    ui.add_space(12.0);
-                    ui.heading("Audio output");
-                    ui.label(RichText::new(format!("In use: {}", in_use("audio out"))).weak())
-                        .on_hover_text(s.section("audio out").map_or_else(String::new, explain));
-                    ui.add_space(4.0);
-                    // Listed when the window opens (it takes a moment), again after it is reopened.
-                    let outputs = lists.outputs.get_or_insert_with(onezan_engine::audio_outputs);
-                    output_menu(ui, outputs, s, audio_note, &mut pick);
-                    ui.add_space(12.0);
-                    ui.heading("MIDI timing");
-                    ui.label(RichText::new(format!("In use: {}", in_use("timing"))).weak())
-                        .on_hover_text(s.section("timing").map_or_else(String::new, explain));
-                    ui.add_space(4.0);
-                    timing_menu(ui, s.timing(), &mut pick);
-                    ui.add_space(12.0);
-                    ui.heading("Timing calibration");
-                    *calibration_action = calibration_section(ui, &calibration_state, s.output_delay());
+                    if let Some(s) = session {
+                        let in_use = |label| {
+                            s.section(label)
+                                .map_or_else(String::new, |sec: &Section| sec.short.clone())
+                        };
+                        ui.add_space(12.0);
+                        ui.heading("Audio output");
+                        ui.label(RichText::new(format!("In use: {}", in_use("audio out"))).weak())
+                            .on_hover_text(s.section("audio out").map_or_else(String::new, explain));
+                        ui.add_space(4.0);
+                        // Listed when the window opens (it takes a moment), again after it is reopened.
+                        let outputs = lists.outputs.get_or_insert_with(onezan_engine::audio_outputs);
+                        output_menu(ui, outputs, s, audio_note, &mut pick);
+                        ui.add_space(12.0);
+                        ui.heading("MIDI timing");
+                        ui.label(RichText::new(format!("In use: {}", in_use("timing"))).weak())
+                            .on_hover_text(s.section("timing").map_or_else(String::new, explain));
+                        ui.add_space(4.0);
+                        timing_menu(ui, s.timing(), &mut pick);
+                        ui.add_space(12.0);
+                        ui.heading("Timing calibration");
+                        *calibration_action = calibration_section(ui, &calibration_state, s.output_delay());
+                    }
                     ui.add_space(12.0);
                     ui.heading("Appearance");
                     crate::widgets::row(ui, |ui| {
@@ -699,12 +774,18 @@ impl App {
                             }
                         }
                     });
+                    ui.add_space(12.0);
+                    ui.heading("Profiles");
+                    *profile_action = profile_section(ui, profiles, form);
                 });
             });
             ui.ctx().input(|i| i.viewport().close_requested())
         });
         if let Some(p) = pick {
             self.apply(p);
+        }
+        if let Some(a) = profile_action.take() {
+            self.profile_action(ctx, a);
         }
         match calibration_action.take() {
             Some(CalibrationAction::Start) => self.start_calibration(ctx),
@@ -727,6 +808,12 @@ impl App {
     /// removed and audio stopped; then the new one starts (with its own saved sound) on the same
     /// keyboard, metronome and scale. If it fails, the previous instrument comes back.
     fn switch_instrument(&mut self, ctx: &egui::Context, class_id: &str) {
+        self.restart_instrument(ctx, Some(class_id));
+    }
+
+    /// Starts the instrument again, as [`App::switch_instrument`]: `class_id`, else (`None`) the
+    /// profile's own (the one in `saved`, else the automatic choice), with the profile's sound.
+    fn restart_instrument(&mut self, ctx: &egui::Context, class_id: Option<&str>) {
         let now = self.settings();
         let ticking = self.session.as_ref().is_some_and(|s| s.metronome().is_on());
         let chosen_midi = self.session.as_ref().and_then(|s| s.chosen_midi().map(str::to_owned));
@@ -739,7 +826,8 @@ impl App {
             s.stop();
         }
         let mut opts = self.opts.clone();
-        opts.plugin = Some(class_id.to_owned());
+        opts.plugin = class_id.map(str::to_owned);
+        opts.remembered.plugin.clone_from(&self.saved.instrument);
         opts.metronome = None;
         // The keyboard in use now, if any (else the usual choice); the output and timing in use.
         opts.remembered.midi.clone_from(&now.midi);
@@ -1175,6 +1263,81 @@ impl App {
             self.with_feature(ctx, |f, cx| f.enter(cx));
             self.take_tempo();
         }
+    }
+
+    /// Applies a change to the profiles. The list is saved at once.
+    fn profile_action(&mut self, ctx: &egui::Context, action: ProfileAction) {
+        let (config, data) = (crate::settings::config_dir(), crate::settings::data_dir());
+        match action {
+            ProfileAction::Switch(id) => {
+                self.switch_profile(ctx, &id);
+                return;
+            }
+            ProfileAction::Add(name) => {
+                let id = self.profiles.add(&name, config.as_deref(), data.as_deref());
+                self.profile_form.new_name.clear();
+                // Someone adding a profile is about to use it.
+                self.switch_profile(ctx, &id);
+            }
+            ProfileAction::Rename(id, name) => {
+                self.profiles.rename(&id, &name);
+                self.profile_form.renaming = None;
+            }
+            ProfileAction::Delete(id) => {
+                self.profiles.delete(&id, config.as_deref(), data.as_deref());
+                self.profile_form.deleting = None;
+            }
+        }
+        self.profiles.save();
+    }
+
+    /// Changes to the profile `id`: what is going on stops and the settings are saved, then
+    /// its own settings, history and instrument (with its sound) come in. What the computer's
+    /// profiles share (audio, keyboard) stays as it is.
+    fn switch_profile(&mut self, ctx: &egui::Context, id: &str) {
+        if id == self.profiles.current || self.profiles.get(id).is_none() {
+            return;
+        }
+        if self.calibrating.is_some() {
+            self.end_calibration();
+        }
+        self.with_feature(ctx, |f, cx| f.leave(cx));
+        let now = self.settings();
+        self.store.save(&now);
+        self.changed_at = None;
+        id.clone_into(&mut self.profiles.current);
+        self.profiles.save();
+        let (store, settings) = Files::open(id);
+        let settings = settings.with_shared(&now);
+        self.store = store;
+        // Writes the last notes into the history of the one before.
+        drop(self.recorder.take());
+        (self.recorder, self.progress_path) = start_recorder(id, &self.note_sink);
+        self.recorded_scale = None;
+        self.theme = theme_from_name(settings.theme.as_deref());
+        ctx.set_theme(self.theme);
+        self.features = Features::new(&settings, feature_from(&settings));
+        self.tips_done.clone_from(&settings.tips_done);
+        self.scale_notes = 0;
+        // Their own instrument with their own sound (the same plugin may sound different).
+        self.favorite_instruments.clone_from(&settings.favorite_instruments);
+        self.piano_volume = piano_volume(&settings);
+        self.saved = settings.clone();
+        id.clone_into(&mut self.opts.profile);
+        self.restart_instrument(ctx, None);
+        if let Some(m) = self.metronome() {
+            // What this profile never set is the metronome's default, not the last person's.
+            let d = Metronome::default();
+            let saved = &settings.metronome;
+            let metronome = MetronomeSettings {
+                bpm: saved.bpm,
+                volume: saved.volume.or_else(|| Some(d.volume())),
+                sound: saved.sound.clone().or_else(|| Some(d.click().name().to_owned())),
+            };
+            apply_metronome(m, &metronome, true);
+        }
+        self.with_feature(ctx, |f, cx| f.enter(cx));
+        self.take_tempo();
     }
 
     /// The purple button's text: the feature, or the instrument's window with the score of a run
@@ -1669,6 +1832,118 @@ impl TapTempo {
         // Clamped to a range u32 holds, so the conversion is exact.
         (MIN_BPM..=MAX_BPM).find(|&b| f64::from(b) >= bpm)
     }
+}
+
+/// The Options window's profiles: the one in use chosen, others added, renamed and deleted.
+fn profile_section(ui: &mut egui::Ui, profiles: &Profiles, form: &mut ProfileForm) -> Option<ProfileAction> {
+    let mut action = None;
+    ui.label(
+        RichText::new(
+            "For people sharing this computer: each has their own practice history, \
+             lessons, instrument and sound, metronome and theme. Audio and keyboard are shared.",
+        )
+        .weak(),
+    );
+    ui.add_space(4.0);
+    for p in &profiles.list {
+        let current = p.id == profiles.current;
+        if let Some((id, name)) = form.renaming.as_mut().filter(|(id, _)| *id == p.id) {
+            let mut done = false;
+            crate::widgets::row(ui, |ui| {
+                let r = ui.add(
+                    egui::TextEdit::singleline(name)
+                        .char_limit(crate::profiles::MAX_NAME)
+                        .desired_width(160.0),
+                );
+                if std::mem::take(&mut form.focus_rename) {
+                    r.request_focus();
+                }
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.button("OK").clicked() || enter {
+                    action = Some(ProfileAction::Rename(id.clone(), name.clone()));
+                }
+                done = ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+            });
+            if done {
+                form.renaming = None;
+            }
+            continue;
+        }
+        if form.deleting.as_deref() == Some(p.id.as_str()) {
+            ui.label(format!("Delete {} and their practice history?", p.name));
+            crate::widgets::row(ui, |ui| {
+                if ui.button("Delete").clicked() {
+                    action = Some(ProfileAction::Delete(p.id.clone()));
+                }
+                if ui.button("Cancel").clicked() {
+                    form.deleting = None;
+                }
+            });
+            continue;
+        }
+        crate::widgets::row(ui, |ui| {
+            if ui.radio(current, &p.name).clicked() && !current {
+                action = Some(ProfileAction::Switch(p.id.clone()));
+            }
+            if ui.small_button("Rename").clicked() {
+                form.renaming = Some((p.id.clone(), p.name.clone()));
+                form.focus_rename = true;
+                form.deleting = None;
+            }
+            if profiles.list.len() > 1 {
+                let main = p.id == crate::profiles::MAIN;
+                let why = if main {
+                    "The first profile stays: rename it instead"
+                } else {
+                    "Switch to another profile first"
+                };
+                let r = ui.add_enabled(!main && !current, egui::Button::new("Delete").small());
+                if r.clicked() {
+                    form.deleting = Some(p.id.clone());
+                    form.renaming = None;
+                }
+                r.on_disabled_hover_text(why);
+            }
+        });
+    }
+    ui.add_space(4.0);
+    crate::widgets::row(ui, |ui| {
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut form.new_name)
+                .hint_text("Name")
+                .char_limit(crate::profiles::MAX_NAME)
+                .desired_width(160.0),
+        );
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let add = ui
+            .button("Add profile")
+            .on_hover_text("A new profile, starting fresh; onezan switches to it");
+        if add.clicked() || (enter && !form.new_name.trim().is_empty()) {
+            action = Some(ProfileAction::Add(form.new_name.clone()));
+        }
+    });
+    action
+}
+
+/// The bar's profile menu, when there is more than one: who is practising, and the others to
+/// switch to.
+fn profile_menu(ui: &mut egui::Ui, profiles: &Profiles) -> Option<ProfileAction> {
+    let mut action = None;
+    let r = ui
+        .button(shorten(profiles.current_name()))
+        .on_hover_text("Whose practice this is: click to switch to someone else");
+    egui::Popup::menu(&r)
+        .align(egui::RectAlign::BOTTOM_END)
+        .align_alternatives(&[egui::RectAlign::BOTTOM_START])
+        .show(|ui| {
+            for p in &profiles.list {
+                let current = p.id == profiles.current;
+                if ui.radio(current, &p.name).clicked() && !current {
+                    action = Some(ProfileAction::Switch(p.id.clone()));
+                }
+            }
+        });
+    action
 }
 
 /// The timing calibration as the Options window shows it.

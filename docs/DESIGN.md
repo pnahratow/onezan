@@ -100,7 +100,9 @@ apps/onezan/            no command (or `gui`): the window; CLI: list [--all] | m
   keyboard.rs           the on-screen keyboard widget: scale tint, velocity meter, fingering badges
   settings.rs           settings.json (config folder): tempo, click, scale (missing: C major, a
                         first start), window size, the instrument and keyboard used last time,
-                        the tips done; data/config folder paths
+                        the tips done; data/config folder paths; which settings a computer's
+                        profiles share
+  profiles.rs           profiles (people sharing the computer): the list, each one's files
   tips.rs               the line above the keyboard as a guide: the next tip not yet done (no
                         keyboard; play the scale; the metronome; the purple button), one at a time
   instrument_state.rs   the instrument's sound (plugin state) per plugin, saved on quit
@@ -741,7 +743,17 @@ the keyboard shows no scale, and the scale and song controls are hidden.
   review and its box, and how much phrases pick it; the way through the lessons with the steps
   reached (hover: when); a row a day from the history (`progress::reading_days`); and the rules
   in words with the numbers the code uses.
-- Waiting or the click is the player's switch for now (ROADMAP.md, step 4).
+- **On the beat** (being tried, 2026-12-03; `Beat`): a lesson's last step plays its notes with
+  the click (research section 10.3: waiting for new material, the click once it is secure).
+  When it begins the run stops on a card ("Now on the beat"), "Wait for me" goes off and the
+  metronome is set: a beat 1.25 times the median time a note took waiting, down to a marking,
+  between 40 and 100. Two good lines in a row (7 of 8 on time) move the click up a marking, two
+  missed lines down one; two good lines two markings above the start finish the lesson ("Wait
+  for me" back on). Only lines of the lesson played with the click count. The upper left shows
+  the tempo, the goal and the lines in a row. Nothing new is stored: the tempo follows from the
+  history when it is replayed. A history from before this step existed, which went on to a
+  later lesson's notes while waiting, keeps that lesson done. The player can still change "Wait for me" or the tempo; a tempo
+  set by hand stays until the trainer moves it.
 
 ## Saved between starts
 
@@ -761,11 +773,38 @@ made on purpose; the startup report's plugin line says what happened.
   bigger one, or an editor's size) is made to fit, leaving room for the task bar, and moved to
   the top, centred (`fit_on_screen`). `play` (no window) uses no settings
   except the instrument's sound.
+- **Profiles** (`profiles.rs`, `settings::Files`): people sharing a computer each have their own
+  practice history, their own instrument and their own settings for practising: each feature's
+  section (scale, song, sight reading, tempo), the metronome, the theme, the tips done, the notes
+  view; the instrument with its sound (one may practise on a vintage piano, another on a synth;
+  even one plugin keeps a sound per profile), the built-in piano's volume, the starred
+  instruments. What belongs to the computer is shared: audio output, MIDI keyboard and timing, the
+  timing calibration, the window's size. The list is
+  `profiles.json` in the config folder (`current`, `list` of `id` and `name`). The first profile,
+  `main`, keeps the files where they always were (`settings.json`, `progress.sqlite`), so an
+  existing install moves nothing and an older onezan still reads them; without the list there is
+  just `main`, named after the login ("philipp": "Philipp"). Other profiles are numbered
+  folders: `profiles/<id>/settings.json` under the config folder (only the personal keys),
+  `profiles/<id>/progress.sqlite` and `profiles/<id>/instruments/` (the saved sounds) under the
+  data folder. A new profile gets the automatic choice of instrument, as a first start does. `settings.json` always holds the shared
+  keys, so saving another profile writes its personal part to its own file and the shared part
+  into `settings.json`, leaving the first profile's personal keys there alone. A new profile
+  starts from the defaults (C major, 100 BPM, the tips again). Options, "Profiles": add (switches
+  to it), rename, delete (not `main`, not the one in use; after a confirmation; its folders are
+  moved aside as `<id>.deleted-<time>`, not removed). With two or more, the bar's right end has
+  the name of the one in use, a menu to switch. A switch stops the feature's run and a
+  calibration, saves, then loads the other's settings, starts its recorder (the keyboard's note
+  listener is set once, so it forwards to whichever recorder is in a slot, `NoteSink`) and gives
+  the metronome its volume and click (the defaults when never set). The instrument is started
+  again as a switch of instrument does (`restart_instrument`): the sound is saved for the one
+  before (the session knows its profile), then the other's instrument loads with their sound.
+  onezan starts with the profile used last. `onezan play` uses the first profile's sounds.
 - **Fallbacks**: a remembered instrument that fails to load → the first instrument. A remembered
   keyboard that is not plugged in → the automatic choice (not waited for). A saved audio output
   that is gone → automatic.
 - **Instrument's sound** (`instrument_state.rs`, `Plugin::state`/`set_state`, `stream.rs`):
-  `~/.local/share/onezan/instruments/<class id>.state`, the component's and controller's state.
+  `~/.local/share/onezan/instruments/<class id>.state` (another profile's: under
+  `profiles/<id>/`), the component's and controller's state.
   Saved on quit (window only), restored right after loading, in the SDK hosts' order (component,
   `setComponentState`, controller). Loading also gives the controller the component's state now.
   A damaged or refused file is moved aside (`.broken`, `.refused`); a marker file around the

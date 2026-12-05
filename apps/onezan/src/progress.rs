@@ -1,6 +1,7 @@
 //! Practice history: every note played, with the scale selected at the time, in a SQLite file
-//! (`<data dir>/progress.sqlite`). Practice time and the rest are worked out from those notes
-//! when they are needed, so a better calculation later also applies to the past.
+//! (`<data dir>/progress.sqlite`; another profile's in a folder of its own, see `profiles`).
+//! Practice time and the rest are worked out from those notes when they are needed, so a better
+//! calculation later also applies to the past.
 //!
 //! Notes are written by a thread of their own, in batches every couple of seconds and whenever
 //! the scale changes, so a crash or power cut loses at most those seconds. Best effort: when the
@@ -20,9 +21,9 @@ pub const PAUSE: Duration = Duration::from_secs(15);
 /// How often recorded notes are written to the file.
 const FLUSH: Duration = Duration::from_secs(2);
 
-/// The history file in the usual place.
-pub fn default_path() -> Option<PathBuf> {
-    crate::settings::data_dir().map(|d| d.join("progress.sqlite"))
+/// The history file of the profile `profile` (see `profiles`) in the usual place.
+pub fn default_path(profile: &str) -> Option<PathBuf> {
+    crate::settings::data_dir().map(|d| crate::profiles::progress_path(&d, profile))
 }
 
 enum Msg {

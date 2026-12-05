@@ -9,6 +9,25 @@ still has to be done for 0.3.0, even for checks done here.
 
 ## Owed
 
+### Profiles (branch `polish-0.3`, 2026-12-05)
+
+Seen on Linux (Hyprland) with throwaway config and data folders holding a copy of an existing
+install: it starts as before, no profile button in the bar; adding "Anna" in Options switches
+to her (100 BPM, falling notes, both hands: the defaults) and the bar shows her name; MIDI notes
+sent while she is in use land in her history, not the first one's; switching back from the bar's
+menu brings back the first profile's tempo, staff and hand, and its history; deleting her moves
+her folders aside; renaming by Enter works. Her own instrument: switching to her loads Surge XT
+("sound from last time", from her folder), back to the first profile the built-in piano. Owed:
+
+- With a real keyboard: play as one profile, switch, play as the other; each one's sight-reading
+  progress and scales window show only their own.
+- Both on the same plugin with different patches (Surge XT): each hears their own after a switch.
+- A plugin's editor open during a switch: the other's editor (or none) takes its place.
+- Quit as the second profile and start again: it comes back as that profile, with the shared
+  instrument, keyboard and audio.
+- On Windows: the folders under `%APPDATA%\onezan\profiles`.
+- A switch during a run, during sight reading, during calibration: all stop cleanly.
+
 ### Windows fit their content (branch `polish-0.3`, 2026-12-02)
 
 Seen on Linux (Hyprland) with the windows floated by hand: Options and sight-reading progress
@@ -96,6 +115,13 @@ to do with a real keyboard:
 | Sight reading on/off is remembered; off again, the scale or song is back as before | | |
 | Progress window (button next to Sight reading): the step, what comes next and the notes it waits for, each with the rule it is short of; the notes table, review times, lesson path, a row a day; it updates while reading with it open | | |
 | Over days: review times grow (minutes, then hours, then days) only as notes are answered well when due | | |
+| A lesson's notes all secure: the run stops on "Now on the beat", the metronome is set slower than your waiting pace, "Wait for me" is off; a key or Space counts in and the same notes go with the click | | |
+| On the beat: the upper left shows tempo, goal and good lines in a row; two good lines make it faster (from the next click, the run goes on), two missed ones slower; at the goal, "Lesson done!" and the next lesson waits again | | |
+| On the beat: does it feel playable, and does it teach keeping going? (the try-out's question) | | |
+| A review line: tinted band, blue bar at its left and a "Review · lesson" tab above it, seen a line ahead; the tab clear of the cursor and the notes, also on a grand staff | | |
+| Reaching a review line: a blue "Review: …" banner above the music for a few seconds, then the summary again; the upper left a filled blue tag, the hand position aligned under it | | |
+| Back from a review: a green "Back to …" banner; a step on ("New note: F4", "Now on the beat", "Faster: …"): a green banner | | |
+| Banners while playing are noticed but not distracting; in the light theme too | | |
 
 ### The staff (branch `polish-0.3`, 2026-12-01)
 

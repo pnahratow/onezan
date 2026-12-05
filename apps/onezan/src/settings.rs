@@ -101,6 +101,30 @@ pub struct Settings {
     pub timing_offset_ms: Option<f64>,
 }
 
+impl Settings {
+    /// `self` with what belongs to the computer taken from `from`: the audio, the MIDI
+    /// keyboard and timing, the timing calibration and the window. Every profile shares these
+    /// (see `profiles`); the rest, the instrument too, is the person's own.
+    #[must_use]
+    pub fn with_shared(self, from: &Self) -> Self {
+        let from = from.clone();
+        Self {
+            window: from.window,
+            midi: from.midi,
+            audio: from.audio,
+            midi_timing: from.midi_timing,
+            timing_offset_ms: from.timing_offset_ms,
+            ..self
+        }
+    }
+
+    /// The person's own settings alone: what is shared left out.
+    #[must_use]
+    pub fn personal(&self) -> Self {
+        self.clone().with_shared(&Self::default())
+    }
+}
+
 /// An audio output: the audio system ("ALSA", "JACK", "WASAPI") and the device's name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioSetting {
@@ -235,6 +259,62 @@ impl Store {
                 // Not retried every frame: the next change tries again.
                 self.saved = settings.clone();
             }
+        }
+    }
+}
+
+/// The settings files of a profile (see `profiles`): `settings.json` keeps what the computer's
+/// profiles share, and is the first profile's own file too; any other profile keeps its own
+/// settings in a file of its own.
+pub struct Files {
+    main: Store,
+    /// Another profile's file (`None`: the first profile's, which is `main`).
+    own: Option<Store>,
+}
+
+impl Files {
+    /// The files of the profile `id`, and its settings. Never fails, as [`Store::open`].
+    pub fn open(id: &str) -> (Self, Settings) {
+        let Some(dir) = config_dir() else {
+            let (main, settings) = Store::open();
+            return (Self { main, own: None }, settings);
+        };
+        Self::load(&dir, id)
+    }
+
+    /// The files of the profile `id` under the config folder `dir`.
+    pub fn load(dir: &Path, id: &str) -> (Self, Settings) {
+        let (main, shared) = Store::load(&dir.join("settings.json"));
+        if id == crate::profiles::MAIN {
+            return (Self { main, own: None }, shared);
+        }
+        let (own, personal) = Store::load(&crate::profiles::settings_path(dir, id));
+        (Self { main, own: Some(own) }, personal.with_shared(&shared))
+    }
+
+    /// The first profile's settings with what is shared taken from `settings`.
+    fn main_with(&self, settings: &Settings) -> Settings {
+        self.main.saved.clone().with_shared(settings)
+    }
+
+    /// Whether `settings` differ from what was last read or written.
+    pub fn changed(&self, settings: &Settings) -> bool {
+        self.own.as_ref().map_or_else(
+            || self.main.changed(settings),
+            |own| self.main.changed(&self.main_with(settings)) || own.changed(&settings.personal()),
+        )
+    }
+
+    /// Writes what changed, each part to its file (see [`Store::save`]).
+    pub fn save(&mut self, settings: &Settings) {
+        if self.own.is_none() {
+            self.main.save(settings);
+            return;
+        }
+        let main = self.main_with(settings);
+        self.main.save(&main);
+        if let Some(own) = &mut self.own {
+            own.save(&settings.personal());
         }
     }
 }
@@ -378,6 +458,43 @@ mod tests {
         );
         store.save(&sample());
         assert_eq!(Store::load(&path).1, sample());
+    }
+
+    #[test]
+    fn a_profile_shares_the_computer_and_keeps_its_own() {
+        let dir = temp("profiles");
+        let dir = dir.parent().unwrap();
+        // The first profile, as onezan kept it before profiles.
+        let (mut main, _) = Files::load(dir, crate::profiles::MAIN);
+        main.save(&sample());
+        // A new profile: the computer's settings, nothing of the first person's own.
+        let (mut anna, s) = Files::load(dir, "2");
+        assert_eq!(s.audio, sample().audio);
+        assert_eq!(s.timing_offset_ms, Some(23.0));
+        assert_eq!(s.theme, None);
+        assert_eq!(s.instrument, None, "the instrument is the person's own");
+        assert!(s.features.is_empty() && s.tips_done.is_empty());
+        let mut hers = s;
+        hers.theme = None;
+        hers.metronome.bpm = Some(60);
+        hers.midi = Some("Other keyboard".into());
+        hers.instrument = Some("SYNTH".into());
+        assert!(anna.changed(&hers));
+        anna.save(&hers);
+        assert!(!anna.changed(&hers));
+        // Her file has only her own; the keyboard is the computer's, for everyone.
+        let own: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("profiles/2/settings.json")).unwrap()).unwrap();
+        assert_eq!(
+            own,
+            serde_json::json!({ "metronome": { "bpm": 60 }, "instrument": "SYNTH" })
+        );
+        let (_, first) = Files::load(dir, crate::profiles::MAIN);
+        assert_eq!(first.midi.as_deref(), Some("Other keyboard"));
+        assert_eq!(first.metronome.bpm, Some(90));
+        assert_eq!(first.theme.as_deref(), Some("light"));
+        assert_eq!(first.instrument.as_deref(), Some("ABCD"));
+        assert_eq!(Files::load(dir, "2").1, hers);
     }
 
     #[test]
