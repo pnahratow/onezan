@@ -668,21 +668,34 @@ fn lesson_note(
     }
 }
 
-/// While sight reading, below the music: the lesson, each of its notes with how strong it is
-/// (a bar filling up; green when secure), and how many notes were read.
+/// While sight reading, below the music: the lesson, each of its notes with how strong it is on
+/// the layer the step is passed on (a bar filling up; green when secure), and how many notes
+/// were read.
 fn reading_strip(painter: &egui::Painter, strip: egui::Rect, session: &onezan_music::reading::Session) {
     let t = &session.trainer;
     let pal = crate::palette::of_painter(painter);
     let weak = pal.weak;
     let left = strip.left() + 16.0;
     let top = strip.top() + 6.0;
-    painter.text(
+    let items = t.current_items();
+    // One layer for all (the usual case) is said once; else each note says its own.
+    let one_layer = items.first().map(|i| i.1).filter(|l| items.iter().all(|i| i.1 == *l));
+    let title = painter.text(
         egui::pos2(left, top),
         egui::Align2::LEFT_TOP,
         t.lesson().name,
         egui::FontId::proportional(15.0),
         pal.ink,
     );
+    if let Some(layer) = one_layer {
+        painter.text(
+            egui::pos2(title.right() + 10.0, top + 1.0),
+            egui::Align2::LEFT_TOP,
+            format!("each note {}", layer.after()),
+            egui::FontId::proportional(13.0),
+            weak,
+        );
+    }
     painter.text(
         egui::pos2(strip.right() - 16.0, top),
         egui::Align2::RIGHT_TOP,
@@ -692,8 +705,13 @@ fn reading_strip(painter: &egui::Painter, strip: egui::Rect, session: &onezan_mu
     );
     let mut x = left;
     let y = top + 24.0;
-    for (item, strength, secure) in t.current_items() {
-        let name = painter.layout_no_wrap(item.name(), egui::FontId::proportional(14.0), pal.ink);
+    for (item, layer, strength, secure) in items {
+        let label = if one_layer.is_some() {
+            item.name()
+        } else {
+            format!("{} {}", item.name(), layer.name())
+        };
+        let name = painter.layout_no_wrap(label, egui::FontId::proportional(14.0), pal.ink);
         let w = name.size().x.max(26.0);
         painter.galley(egui::pos2(x, y), name, pal.ink);
         let bar = egui::Rect::from_min_size(egui::pos2(x, y + 19.0), egui::vec2(w, 4.0));

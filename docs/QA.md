@@ -115,7 +115,10 @@ to do with a real keyboard:
 | Sight reading on/off is remembered; off again, the scale or song is back as before | | |
 | Progress window (button next to Sight reading): the step, what comes next and the notes it waits for, each with the rule it is short of; the notes table, review times, lesson path, a row a day; it updates while reading with it open | | |
 | Over days: review times grow (minutes, then hours, then days) only as notes are answered well when due | | |
-| A lesson's notes all secure: the run stops on "Now on the beat", the metronome is set slower than your waiting pace, "Wait for me" is off; a key or Space counts in and the same notes go with the click | | |
+| Skips come in: lines with 3rds while waiting, the strip says "each note after a 3rd", and the notes start weaker there than after steps; the beat step only once every note is secure after a 3rd (seen 2026-12-06: it came after one line) | | |
+| Progress window: the grid of notes against layers (step, 3rd, first, ...), the cells the step waits for framed; a note weak after a 3rd comes after a 3rd more often | | |
+| A pause of a minute while waiting: the note is not counted slow | | |
+| A lesson's notes all secure: the run stops on "Now on the beat", the metronome is set at about half your waiting pace (72 at most), "Wait for me" is off; a key or Space counts in and the same notes go with the click | | |
 | On the beat: the upper left shows tempo, goal and good lines in a row; two good lines make it faster (from the next click, the run goes on), two missed ones slower; at the goal, "Lesson done!" and the next lesson waits again | | |
 | On the beat: does it feel playable, and does it teach keeping going? (the try-out's question) | | |
 | A review line: tinted band, blue bar at its left and a "Review · lesson" tab above it, seen a line ahead; the tab clear of the cursor and the notes, also on a grand staff | | |

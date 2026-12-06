@@ -35,8 +35,11 @@ Steps, in order:
    early instead of only waiting.
 4. **The sight-reading trainer** (research section 10). Started 2026-12-02: notes on their
    staff as items, lessons, spaced repetition, phrases, both modes, volume shown (DESIGN.md,
-   "Sight reading"). Not yet: moves and patterns as items, kinds of wrong key, the click's
-   tempo ladder.
+   "Sight reading"). Not yet: patterns as items, kinds of wrong key, the click's tempo ladder.
+   *Moves done (2026-12-06), as layers: each note is graded apart by how it was come to (after
+   a step, 3rd, 4th, 5th, 6th or more, or as a line's first note), and a step is passed on the
+   layer it teaches (the user's point: a note right after steps may be the direction followed;
+   bigger gaps bring the doubt back). Size only, not direction; the lessons are unchanged.*
    - **Items scheduled, phrases shown.** onezan tracks small items: a note on its staff (a
      spelled pitch in its clef and key), and later the move to it (step, skip, 4th, 5th) and
      short patterns (five-finger runs, broken triads). The player always reads a short phrase

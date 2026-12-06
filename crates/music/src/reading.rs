@@ -6,7 +6,9 @@
 //!
 //! - **Items** are what is tracked: a note on its staff, written the way the key writes it
 //!   ([`Item`]: "treble F#4 key" is F#4 read from the key signature, a different thing to read
-//!   than an F#4 with its own sharp).
+//!   than an F#4 with its own sharp), graded apart on each [`Layer`]: how it was come to (after a
+//!   step, a 3rd, ... or as a line's first note). A step is passed on the layer it teaches
+//!   ([`Trainer::gate`]): right after a step can be the direction followed, not the note known.
 //! - **Phrases** are what is read: short lines generated to read like music (one key and hand
 //!   position, mostly steps, some skips, a motif now and then, ending on the key note), never a
 //!   lone note, never the same line twice ([`Trainer::next_phrase`]).
@@ -38,6 +40,10 @@ pub const SECURE_SECS: f64 = 1.5;
 pub const SECURE_MIN: usize = 6;
 pub const RECENT: usize = 20;
 
+/// Waiting, a note that took longer than this (in seconds) was a pause, not slow reading: it
+/// counts as right or wrong, but its time does not.
+pub const PAUSE_SECS: f64 = 10.0;
+
 /// Notes in a phrase: two bars of four.
 pub const PHRASE: usize = 8;
 
@@ -54,11 +60,15 @@ pub const BEAT_CLEAN: f64 = 7.0 / 8.0;
 pub const BEAT_STREAK: u32 = 2;
 /// Steps up from where the click starts; clean there, the lesson is done.
 pub const BEAT_STEPS: usize = 2;
-/// The first click's beat is this much longer than the median time a note took waiting, so it
-/// asks for no more speed than the player has, only for keeping going.
-pub const BEAT_ROOM: f64 = 1.25;
+/// The first click's beat is this much longer than the median time a note took waiting.
+///
+/// Waiting, the player reads the next note while still on this one, so the waiting time
+/// flatters; with the click there is no such slack. Half the waiting speed asks only for keeping
+/// going (seen 2026-12-06: at 1.25 a player reading 0.5 s a note got a click of 96 and kept up
+/// with half the notes).
+pub const BEAT_ROOM: f64 = 2.0;
 /// The click starts no faster than this.
-pub const BEAT_START_MAX: u32 = 100;
+pub const BEAT_START_MAX: u32 = 72;
 
 /// A lesson: one hand, one key, a set of notes and how far the melody may move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -488,6 +498,111 @@ impl Item {
     }
 }
 
+/// How a note was come to: the move into it by size (up and down alike), or from no note.
+///
+/// A note read right after a step may only be the direction followed (one up, one down); a
+/// larger move asks which note it is, and from no note before it there is nothing to go by. So
+/// a note is graded apart for each, and a step is passed on the layer it teaches
+/// ([`Trainer::gate`]): every note secure after a 3rd for skips, after a 5th for 5ths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Layer {
+    /// After a step, or the same note again.
+    Step,
+    Third,
+    Fourth,
+    Fifth,
+    /// After a 6th or more.
+    Wide,
+    /// With no note before it: a line's first note.
+    First,
+}
+
+/// Every layer, easiest first.
+pub const LAYERS: [Layer; 6] = [
+    Layer::Step,
+    Layer::Third,
+    Layer::Fourth,
+    Layer::Fifth,
+    Layer::Wide,
+    Layer::First,
+];
+
+impl Layer {
+    /// The layer of a move of `size` diatonic steps (0 the same note, 1 a step, 2 a 3rd).
+    #[must_use]
+    pub const fn of_move(size: u32) -> Self {
+        match size {
+            0 | 1 => Self::Step,
+            2 => Self::Third,
+            3 => Self::Fourth,
+            4 => Self::Fifth,
+            _ => Self::Wide,
+        }
+    }
+
+    /// Its place in [`LAYERS`].
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Step => 0,
+            Self::Third => 1,
+            Self::Fourth => 2,
+            Self::Fifth => 3,
+            Self::Wide => 4,
+            Self::First => 5,
+        }
+    }
+
+    /// Short, for a column: "step", "3rd", "first".
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Step => "step",
+            Self::Third => "3rd",
+            Self::Fourth => "4th",
+            Self::Fifth => "5th",
+            Self::Wide => "6th+",
+            Self::First => "first",
+        }
+    }
+
+    /// After a note's name: "after a 3rd", "as a line's first note".
+    #[must_use]
+    pub const fn after(self) -> &'static str {
+        match self {
+            Self::Step => "after a step",
+            Self::Third => "after a 3rd",
+            Self::Fourth => "after a 4th",
+            Self::Fifth => "after a 5th",
+            Self::Wide => "after a 6th or more",
+            Self::First => "as a line's first note",
+        }
+    }
+}
+
+/// The diatonic position (C4 = 28) of the note an item id names ("treble F#4 key" is F4's).
+fn diatonic_of(id: &str) -> Option<i32> {
+    let name = id.split(' ').nth(1)?;
+    let letter = LETTERS.iter().position(|l| name.starts_with(l))?;
+    let digits = name.trim_start_matches(|c: char| !c.is_ascii_digit() && c != '-');
+    let octave: i32 = digits.parse().ok()?;
+    octave.checked_mul(7)?.checked_add(i32::try_from(letter).ok()?)
+}
+
+/// The layer of each of `attempts` (one phrase's, in order): by the move from the note before.
+fn layers_of(attempts: &[Attempt]) -> Vec<Layer> {
+    let pos: Vec<Option<i32>> = attempts.iter().map(|a| diatonic_of(&a.item)).collect();
+    (0..pos.len())
+        .map(|i| {
+            let before = i.checked_sub(1).and_then(|j| pos.get(j).copied().flatten());
+            match (before, pos.get(i).copied().flatten()) {
+                (Some(b), Some(p)) => Layer::of_move(p.abs_diff(b)),
+                _ => Layer::First,
+            }
+        })
+        .collect()
+}
+
 /// One attempt at a note, as kept in the history.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attempt {
@@ -520,7 +635,12 @@ struct Stats {
 
 impl Stats {
     fn add(&mut self, a: &Attempt) {
-        let secs = (!a.paced).then_some(()).and(a.ms).map(|ms| ms / 1000.0);
+        // A pause is not slow reading: its time is left out.
+        let secs = (!a.paced)
+            .then_some(())
+            .and(a.ms)
+            .map(|ms| ms / 1000.0)
+            .filter(|s| *s <= PAUSE_SECS);
         self.recent.push_back((a.correct, secs));
         while self.recent.len() > RECENT {
             self.recent.pop_front();
@@ -674,6 +794,9 @@ pub struct Trainer {
     read_phrases: u64,
     /// At a lesson's step on the beat: where it is.
     beat: Option<Beat>,
+    /// How each note has gone on each layer ([`Layer`]): what the steps are passed on and the
+    /// review times kept by. (`stats` is the note on all layers together.)
+    layers: HashMap<(String, Layer), Stats>,
 }
 
 impl Trainer {
@@ -694,6 +817,7 @@ impl Trainer {
             today_from,
             read_phrases: 0,
             beat: None,
+            layers: HashMap::new(),
         };
         for phrase in attempts.chunk_by(|a, b| a.phrase == b.phrase) {
             t.record(phrase);
@@ -746,16 +870,42 @@ impl Trainer {
             .collect()
     }
 
-    /// The items of the step the player is at, with how strong each is (0 to 1) and whether it
-    /// is secure.
+    /// The items of the step the player is at, each on the layer the step is passed on, with how
+    /// strong it is there (0 to 1) and whether it is secure.
     #[must_use]
-    pub fn current_items(&self) -> Vec<(Item, f64, bool)> {
-        let u = self.unlock();
-        Self::items(self.lesson(), u.notes)
+    pub fn current_items(&self) -> Vec<(Item, Layer, f64, bool)> {
+        Self::gate(self.unlock())
             .into_iter()
+            .map(|(it, layer)| {
+                let s = self.on_layer(it, layer);
+                (it, layer, s.map_or(0.0, Stats::strength), s.is_some_and(Stats::secure))
+            })
+            .collect()
+    }
+
+    /// How `it` has gone on `layer`.
+    fn on_layer(&self, it: Item, layer: Layer) -> Option<&Stats> {
+        self.layers.get(&(it.id(), layer))
+    }
+
+    /// What step `u` is passed on: each of its notes on the largest layer the step teaches that
+    /// the note can be come to by from the step's other notes (in C position only C and G are
+    /// a 5th apart, so at 5ths D and F are passed on 4ths, E on 3rds).
+    #[must_use]
+    pub fn gate(u: Unlock) -> Vec<(Item, Layer)> {
+        let lesson = LESSONS.get(u.lesson).unwrap_or(&LESSONS[0]);
+        let items = Self::items(lesson, u.notes);
+        let most = u32::from(u.moves.max(1));
+        items
+            .iter()
             .map(|it| {
-                let s = self.stats.get(&it.id());
-                (it, s.map_or(0.0, Stats::strength), s.is_some_and(Stats::secure))
+                let reach = items
+                    .iter()
+                    .map(|o| o.diatonic.abs_diff(it.diatonic))
+                    .filter(|d| *d <= most)
+                    .max()
+                    .unwrap_or(1);
+                (*it, Layer::of_move(reach))
             })
             .collect()
     }
@@ -767,8 +917,9 @@ impl Trainer {
         if !attempts.is_empty() {
             self.read_phrases = self.read_phrases.saturating_add(1);
         }
-        for a in attempts {
+        for (a, layer) in attempts.iter().zip(layers_of(attempts)) {
             self.stats.entry(a.item.clone()).or_default().add(a);
+            self.layers.entry((a.item.clone(), layer)).or_default().add(a);
             self.total_notes = self.total_notes.saturating_add(1);
             if a.t_ms >= self.today_from {
                 self.today_notes = self.today_notes.saturating_add(1);
@@ -776,22 +927,18 @@ impl Trainer {
         }
         let u = self.unlock();
         let items = Self::items(self.lesson(), u.notes);
+        // A history from before a rule existed (lessons ending on the beat, steps passed on
+        // their layer) went on to later lessons' notes, which the trainer does not offer before
+        // the step is passed: the step stays passed.
+        let known = Self::known(u.lesson);
+        if attempts.iter().any(|a| !known.contains(&a.item)) {
+            return self.advance(u, attempts);
+        }
         let advance = if u.beat {
             // On the beat: lines of this lesson played with the click count, nothing else.
             let ids: Vec<String> = items.iter().map(|it| it.id()).collect();
             let counts = !attempts.is_empty() && attempts.iter().all(|a| a.paced && ids.contains(&a.item));
             let beat = self.beat.get_or_insert_with(|| Beat::start(SECURE_SECS));
-            // A history from before lessons ended on the beat went on to later lessons' notes
-            // (the trainer offers none here): that lesson stays done.
-            let known: Vec<String> = LESSONS
-                .iter()
-                .take(u.lesson.saturating_add(1))
-                .flat_map(|l| Self::items(l, l.notes.len()))
-                .map(Item::id)
-                .collect();
-            if attempts.iter().any(|a| !known.contains(&a.item)) {
-                return self.advance(u, attempts);
-            }
             if !counts {
                 return None;
             }
@@ -803,14 +950,24 @@ impl Trainer {
             }
             true
         } else {
-            items
-                .iter()
-                .all(|it| self.stats.get(&it.id()).is_some_and(Stats::secure))
+            Self::gate(u)
+                .into_iter()
+                .all(|(it, layer)| self.on_layer(it, layer).is_some_and(Stats::secure))
         };
         if !advance {
             return None;
         }
         self.advance(u, attempts)
+    }
+
+    /// Every note of the lessons up to `lesson`, as ids.
+    fn known(lesson: usize) -> Vec<String> {
+        LESSONS
+            .iter()
+            .take(lesson.saturating_add(1))
+            .flat_map(|l| Self::items(l, l.notes.len()))
+            .map(Item::id)
+            .collect()
     }
 
     /// Moves on from step `u` after `attempts` (the last step stays). Returns what to say.
@@ -844,15 +1001,15 @@ impl Trainer {
     /// Where the player is and why, for the progress window, at `now_ms`.
     #[must_use]
     pub fn report(&self, now_ms: i64) -> Report {
-        let u = self.unlock();
-        let current = Self::items(self.lesson(), u.notes);
-        let row = |it: &Item, lesson: &'static Lesson| {
-            let s = self.stats.get(&it.id());
+        let gate = Self::gate(self.unlock());
+        let row = |it: &Item, layer: Layer, lesson: &'static Lesson| {
+            let s = self.on_layer(*it, layer);
             ItemRow {
                 name: it.name(),
                 clef: it.clef,
+                layer,
                 lesson: lesson.name,
-                in_step: current.contains(it),
+                in_step: gate.contains(&(*it, layer)),
                 tries: s.map_or(0, |s| s.attempts),
                 counted: s.map_or(0, |s| s.recent.len()),
                 right: s.map(Stats::right),
@@ -864,14 +1021,17 @@ impl Trainer {
                 weight: pick_weight(s.map_or(1.5, |s| s.need(now_ms))),
             }
         };
-        // The step's notes first, then every other note tried, in the order of learning.
-        let mut items: Vec<ItemRow> = current.iter().map(|it| row(it, self.lesson())).collect();
-        let mut seen = current.clone();
+        // What the step is passed on first, then every note tried on every layer, in the order
+        // of learning.
+        let mut items: Vec<ItemRow> = gate.iter().map(|&(it, layer)| row(&it, layer, self.lesson())).collect();
+        let mut seen = gate.clone();
         for lesson in &LESSONS {
             for it in Self::items(lesson, lesson.notes.len()) {
-                if !seen.contains(&it) && self.stats.contains_key(&it.id()) {
-                    items.push(row(&it, lesson));
-                    seen.push(it);
+                for layer in LAYERS {
+                    if !seen.contains(&(it, layer)) && self.on_layer(it, layer).is_some() {
+                        items.push(row(&it, layer, lesson));
+                        seen.push((it, layer));
+                    }
                 }
             }
         }
@@ -928,19 +1088,18 @@ impl Trainer {
         }
         // Only those with a note due for review or gone weak: a lesson known well stays away
         // until its review time comes round.
+        // Each on the layers it was passed on.
         earlier.retain(|u| {
-            let lesson = LESSONS.get(u.lesson).unwrap_or(&LESSONS[0]);
-            Self::items(lesson, u.notes)
-                .iter()
-                .any(|it| self.stats.get(&it.id()).is_some_and(|s| s.wants_review(now_ms)))
+            Self::gate(*u)
+                .into_iter()
+                .any(|(it, layer)| self.on_layer(it, layer).is_some_and(|s| s.wants_review(now_ms)))
         });
         let needs: Vec<f64> = earlier
             .iter()
             .map(|u| {
-                let lesson = LESSONS.get(u.lesson).unwrap_or(&LESSONS[0]);
-                Self::items(lesson, u.notes)
-                    .iter()
-                    .map(|it| self.stats.get(&it.id()).map_or(1.5, |s| s.need(now_ms)))
+                Self::gate(*u)
+                    .into_iter()
+                    .map(|(it, layer)| self.on_layer(it, layer).map_or(1.5, |s| s.need(now_ms)))
                     .sum::<f64>()
             })
             .collect();
@@ -956,9 +1115,11 @@ impl Trainer {
         let u = self.pick_lesson(now_ms);
         let lesson = LESSONS.get(u.lesson).unwrap_or(&LESSONS[0]);
         let items = Self::items(lesson, u.notes);
-        let needs: Vec<f64> = items
+        // How much each note needs practice on each layer: a note weak after a 3rd is picked
+        // more after a 3rd, not just more.
+        let needs: Vec<[f64; LAYERS.len()]> = items
             .iter()
-            .map(|it| self.stats.get(&it.id()).map_or(1.5, |s| s.need(now_ms)))
+            .map(|&it| LAYERS.map(|layer| self.on_layer(it, layer).map_or(1.5, |s| s.need(now_ms))))
             .collect();
         // A note that is new now (barely tried) comes up at least twice.
         let new = items
@@ -1048,7 +1209,7 @@ pub struct Report {
     /// The step the player is at, an index into `steps`.
     pub level: usize,
     pub steps: Vec<StepRow>,
-    /// The current step's notes first, then every other note tried.
+    /// What the current step is passed on first, then every note tried on every layer.
     pub items: Vec<ItemRow>,
     pub total_notes: u64,
     pub today_notes: u64,
@@ -1068,13 +1229,14 @@ pub struct StepRow {
     pub reached_ms: Option<i64>,
 }
 
-/// A note and how it stands.
+/// A note on a layer, and how it stands.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemRow {
     pub name: String,
     pub clef: Clef,
+    pub layer: Layer,
     pub lesson: &'static str,
-    /// It is in the current step: the next step waits for it to be secure.
+    /// The current step is passed on it: the next step waits for it to be secure.
     pub in_step: bool,
     /// Attempts all told, and how many of the last count ([`RECENT`] at most).
     pub tries: u32,
@@ -1195,23 +1357,22 @@ fn finger(lesson: &Lesson, diatonic: i32) -> Option<u8> {
 /// A phrase of [`PHRASE`] notes from `items` (indices into it), moving at most `moves` steps:
 /// starting on the key note or a note of its chord, mostly steps, some skips, back by step after
 /// a leap, now and then the first bar's shape again a step away, ending on the key note. Items
-/// with more `needs` come up more.
-fn generate(lesson: &Lesson, items: &[Item], needs: &[f64], moves: u8, rng: &mut Rng) -> Vec<usize> {
+/// with more `needs` on a layer ([`Layer`], by index) come up more that way: as the first note,
+/// or after a move of that size.
+fn generate(lesson: &Lesson, items: &[Item], needs: &[[f64; LAYERS.len()]], moves: u8, rng: &mut Rng) -> Vec<usize> {
     let max = i32::from(moves.max(1));
     let pos = |i: usize| items.get(i).map_or(0, |it| it.diatonic);
+    let need = |i: usize, layer: Layer| needs.get(i).and_then(|n| n.get(layer.index())).copied().unwrap_or(1.0);
     let tonic = items.iter().position(|it| it.diatonic == lesson.tonic);
-    // The start: the key note, its 3rd or 5th if there; else any.
-    let chord: Vec<f64> = (0..items.len())
+    // The start: mostly the key note, its 3rd or 5th; a note weak as a line's first note more.
+    let starts: Vec<f64> = (0..items.len())
         .map(|i| {
             let from_tonic = pos(i).wrapping_sub(lesson.tonic).rem_euclid(7);
-            if [0, 2, 4].contains(&from_tonic) { 1.0 } else { 0.0 }
+            let chord = if [0, 2, 4].contains(&from_tonic) { 1.0 } else { 0.25 };
+            chord * pick_weight(need(i, Layer::First))
         })
         .collect();
-    let start = if chord.iter().any(|w| *w > 0.0) {
-        rng.pick(&chord)
-    } else {
-        rng.pick(&vec![1.0; items.len()])
-    };
+    let start = rng.pick(&starts);
     // Whether note `i`, as the `n`th, leaves the key note in reach in the notes left.
     let ends_well = |i: usize, n: usize| {
         let left = u32::try_from(PHRASE.saturating_sub(1).saturating_sub(n)).unwrap_or(0);
@@ -1278,7 +1439,7 @@ fn generate(lesson: &Lesson, items: &[Item], needs: &[f64], moves: u8, rng: &mut
                 if run >= 4 && size > 0 && last_move.is_some_and(|m| (m > 0) == (step > 0)) {
                     w *= 0.2;
                 }
-                w * pick_weight(needs.get(i).copied().unwrap_or(1.0))
+                w * pick_weight(need(i, Layer::of_move(size)))
             })
             .collect();
         // Only notes from which the key note can still be reached in the notes left.
@@ -1693,13 +1854,15 @@ mod tests {
     fn the_report_says_where_the_player_is_and_why() {
         let lesson = &LESSONS[0];
         let (c, d, e) = (item(lesson, C4, 0), item(lesson, C4 + 1, 0), item(lesson, C4 + 2, 0));
-        // C and D secure; E right but slow (2 s): F4 waits for E.
+        // C and D secure after steps; E right but slow (2 s): F4 waits for E.
         let mut history: Vec<Attempt> = (0..6)
             .flat_map(|p| {
                 [
                     attempt(c, p, true, 600.0),
                     attempt(d, p, true, 700.0),
                     attempt(e, p, true, 2000.0),
+                    attempt(d, p, true, 700.0),
+                    attempt(c, p, true, 600.0),
                 ]
             })
             .collect();
@@ -1709,23 +1872,43 @@ mod tests {
         assert_eq!(report.steps[1].adds, "F4");
         assert_eq!(report.steps[3].adds, "skips (3rds)");
         assert_eq!(report.steps[0].reached_ms, None);
-        let names: Vec<&str> = report.items.iter().map(|i| i.name.as_str()).collect();
-        assert_eq!(names, ["C4", "D4", "E4"]);
+        // The step's notes after a step, then C4 as a line's first note (not what F4 waits for).
+        let names: Vec<(&str, Layer, bool)> = report
+            .items
+            .iter()
+            .map(|i| (i.name.as_str(), i.layer, i.in_step))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("C4", Layer::Step, true),
+                ("D4", Layer::Step, true),
+                ("E4", Layer::Step, true),
+                ("C4", Layer::First, false)
+            ]
+        );
         let row = &report.items[2];
         assert!(row.in_step && !row.secure);
         assert_eq!((row.tries, row.counted, row.right), (6, 6, Some(1.0)));
         assert_eq!(row.median_secs, Some(2.0));
         assert!(row.weight > report.items[0].weight, "the slow note is wanted more");
-        // E quick now: F4 comes in, dated by the phrase that did it.
-        history.push(Attempt {
-            t_ms: 5_000,
-            ..attempt(e, 7, true, 500.0)
-        });
-        history.extend((8..14).map(|p| attempt(e, p, true, 500.0)));
+        // E quick now (after D): F4 comes in, dated by the phrase that did it.
+        history.extend([
+            attempt(d, 7, true, 500.0),
+            Attempt {
+                t_ms: 5_000,
+                ..attempt(e, 7, true, 500.0)
+            },
+        ]);
+        history.extend((8..14).flat_map(|p| [attempt(d, p, true, 500.0), attempt(e, p, true, 500.0)]));
         let report = Trainer::new(&history, 0, 1).report(9_000);
         assert_eq!(report.level, 1);
         assert_eq!(report.steps[1].reached_ms, Some(1_000));
-        assert_eq!(report.items.len(), 4, "F4 is listed, untried");
+        assert_eq!(
+            report.items.iter().filter(|i| i.in_step).count(),
+            4,
+            "F4 is listed, untried"
+        );
         assert_eq!((report.items[3].name.as_str(), report.items[3].tries), ("F4", 0));
     }
 
@@ -1835,10 +2018,12 @@ mod tests {
     fn secure_notes_bring_the_next_one() {
         let lesson = &LESSONS[0];
         let notes: Vec<Item> = Trainer::items(lesson, 3);
+        // D C D E: each note after a step (the first D is a line's first note).
+        let line = [notes[1], notes[0], notes[1], notes[2]];
         let mut history = Vec::new();
         // Five phrases with every note right and quick: not yet (six attempts each needed)...
         for phrase in 1..=5 {
-            for it in &notes {
+            for it in &line {
                 history.push(attempt(*it, phrase, true, 700.0));
             }
         }
@@ -1853,7 +2038,7 @@ mod tests {
             }
         );
         // ... a sixth: F4 comes in.
-        for it in &notes {
+        for it in &line {
             history.push(attempt(*it, 6, true, 700.0));
         }
         let mut t = Trainer::new(&history, 0, 1);
@@ -1866,7 +2051,7 @@ mod tests {
                 beat: false
             }
         );
-        assert_eq!(t.total_notes, 18);
+        assert_eq!(t.total_notes, 24);
         // The new note comes up at least twice in the next phrase, and is named as new.
         let p = t.next_phrase(0.0, 0);
         if p.lesson == 0 {
@@ -1880,14 +2065,14 @@ mod tests {
         let notes: Vec<Item> = Trainer::items(&LESSONS[0], 3);
         let mut history = Vec::new();
         for phrase in 1..=10 {
-            for (i, it) in notes.iter().enumerate() {
-                // E4 always takes 3 seconds.
-                history.push(attempt(*it, phrase, true, if i == 2 { 3000.0 } else { 600.0 }));
+            // D C D E, each after a step; E4 always takes 3 seconds.
+            for (i, it) in [notes[1], notes[0], notes[1], notes[2]].iter().enumerate() {
+                history.push(attempt(*it, phrase, true, if i == 3 { 3000.0 } else { 600.0 }));
             }
         }
         let t = Trainer::new(&history, 0, 1);
         assert_eq!(t.unlock().notes, 3);
-        let strong: Vec<bool> = t.current_items().iter().map(|&(_, _, secure)| secure).collect();
+        let strong: Vec<bool> = t.current_items().iter().map(|&(_, _, _, secure)| secure).collect();
         assert_eq!(strong, vec![true, true, false]);
         // A weak note comes up more than when it is secure.
         let share = |mut t: Trainer| {
@@ -1972,10 +2157,24 @@ mod tests {
         let mut t = Trainer::new(&[], 0, 11);
         let mut phrase: i64 = 0;
         while t.level < level {
+            assert!(phrase < 10_000, "stuck at {:?}", t.unlock());
             let u = t.unlock();
             let lesson = &LESSONS[u.lesson];
             phrase = phrase.saturating_add(1);
-            let attempts: Vec<Attempt> = Trainer::items(lesson, u.notes)
+            // Each note come to by the move its step is passed on: the note that far away, then it.
+            let items = Trainer::items(lesson, u.notes);
+            let fed: Vec<Item> = Trainer::gate(u)
+                .into_iter()
+                .flat_map(|(it, layer)| {
+                    let from = items
+                        .iter()
+                        .find(|o| **o != it && Layer::of_move(o.diatonic.abs_diff(it.diatonic)) == layer)
+                        .copied()
+                        .unwrap_or(it);
+                    [from, it]
+                })
+                .collect();
+            let attempts: Vec<Attempt> = fed
                 .iter()
                 .map(|it| Attempt {
                     t_ms,
@@ -2007,11 +2206,11 @@ mod tests {
     #[test]
     fn a_lesson_ends_on_the_beat_at_a_tempo_from_the_waiting_times() {
         let beat_step = unlocks().iter().position(|u| u.beat).unwrap();
-        // Waiting at 0.7 s a note: one beat of 0.875 s, 68.6 a minute: the click starts at 66.
+        // Waiting at 0.7 s a note: one beat of 1.4 s, 42.9 a minute: the click starts at 42.
         let mut t = trained_to(beat_step, 1_000);
         let lesson = t.lesson();
         let b = t.beat().expect("on the beat");
-        assert_eq!((b.bpm(), b.goal_bpm()), (66, 72));
+        assert_eq!((b.bpm(), b.goal_bpm()), (42, 46));
         // Waiting lines do not count there; a line of another lesson neither.
         let waiting: Vec<Attempt> = beat_line(lesson, 100, 8)
             .into_iter()
@@ -2023,16 +2222,16 @@ mod tests {
         assert_eq!(t.record(&beat_line(lesson, 101, 6)), None);
         assert_eq!(
             t.record(&beat_line(lesson, 102, 6)).as_deref(),
-            Some("Slower: 63 a minute")
+            Some("Slower: 40 a minute")
         );
         // Two clean lines (7 of 8) in a row speed it up a step, until the goal is played clean.
         assert_eq!(t.record(&beat_line(lesson, 103, 7)), None);
         assert_eq!(
             t.record(&beat_line(lesson, 104, 8)).as_deref(),
-            Some("Faster: 66 a minute")
+            Some("Faster: 42 a minute")
         );
         let mut phrase = 105;
-        for bpm in [69, 72] {
+        for bpm in [44, 46] {
             assert_eq!(t.record(&beat_line(lesson, phrase, 8)), None);
             assert_eq!(
                 t.record(&beat_line(lesson, phrase + 1, 8)),
@@ -2044,6 +2243,141 @@ mod tests {
         let news = t.record(&beat_line(lesson, phrase + 1, 8));
         assert_eq!(news, Some(format!("New: {}", LESSONS[1].name)));
         assert_eq!((t.unlock().lesson, t.beat()), (1, None));
+    }
+
+    /// A line of `pairs` read waiting: each the first note, then the second, the second right
+    /// or not, all at `ms`.
+    fn pairs_line(pairs: &[(Item, Item, bool)], phrase: i64, ms: f64) -> Vec<Attempt> {
+        pairs
+            .iter()
+            .flat_map(|&(from, to, right)| [attempt(from, phrase, true, ms), attempt(to, phrase, right, ms)])
+            .collect()
+    }
+
+    #[test]
+    fn a_note_is_come_to_by_a_move_or_from_nothing() {
+        let lesson = &LESSONS[0];
+        let [c4, d4, e4, _f4, g4] = [0, 1, 2, 3, 4].map(|i| Trainer::items(lesson, 5)[i]);
+        let line: Vec<Attempt> = [c4, c4, d4, g4, e4, c4]
+            .iter()
+            .map(|it| attempt(*it, 1, true, 500.0))
+            .collect();
+        assert_eq!(
+            layers_of(&line),
+            vec![
+                Layer::First,
+                Layer::Step,
+                Layer::Step,
+                Layer::Fourth,
+                Layer::Third,
+                Layer::Third
+            ]
+        );
+        assert_eq!(diatonic_of("bass F#3 key"), Some(C3 + 3));
+        assert_eq!(diatonic_of("treble C4"), Some(C4));
+    }
+
+    #[test]
+    fn a_step_is_passed_on_the_layer_it_teaches() {
+        let at = |pred: &dyn Fn(&Unlock) -> bool| *unlocks().iter().find(|u| pred(u)).unwrap();
+        let layer_of = |u: Unlock| -> Vec<(String, Layer)> {
+            Trainer::gate(u).into_iter().map(|(it, l)| (it.name(), l)).collect()
+        };
+        // Steps: every note after a step.
+        let first = at(&|u| u.lesson == 0);
+        assert!(Trainer::gate(first).iter().all(|g| g.1 == Layer::Step));
+        // Skips: every note after a 3rd.
+        let skips = at(&|u| u.lesson == 0 && u.moves == 2 && !u.beat);
+        assert!(Trainer::gate(skips).iter().all(|g| g.1 == Layer::Third));
+        // 5ths in C position: only C and G are a 5th apart; D and F a 4th from something.
+        let fifths = at(&|u| u.lesson == 6 && u.moves == 4 && !u.beat);
+        let names = |l: Layer| {
+            layer_of(fifths)
+                .into_iter()
+                .filter(|g| g.1 == l)
+                .map(|g| g.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(Layer::Fifth), ["C4", "G4"]);
+        assert_eq!(names(Layer::Fourth), ["D4", "F4"]);
+        assert_eq!(names(Layer::Third), ["E4"]);
+    }
+
+    #[test]
+    fn notes_secure_after_steps_are_tried_again_after_skips() {
+        let skips = unlocks().iter().position(|u| u.moves == 2).unwrap();
+        let mut t = trained_to(skips, 1_000);
+        let lesson = t.lesson();
+        let [c4, d4, e4, f4, g4] = [0, 1, 2, 3, 4].map(|i| Trainer::items(lesson, 5)[i]);
+        // Secure after a step, not yet tried after a 3rd: the strip shows them unknown.
+        assert!(t.current_items().iter().all(|i| i.1 == Layer::Third && !i.3));
+        // Lines of steps only, read perfectly, do not pass the step.
+        for phrase in 100..110 {
+            let steps = pairs_line(
+                &[(c4, d4, true), (e4, f4, true), (g4, f4, true), (e4, d4, true)],
+                phrase,
+                500.0,
+            );
+            assert_eq!(t.record(&steps), None);
+        }
+        assert!(!t.unlock().beat);
+        // After skips E4 is guessed wrong, the rest right: the step waits for E4 alone.
+        let skip_line = |phrase, e_right| {
+            pairs_line(
+                &[
+                    (e4, c4, true),
+                    (f4, d4, true),
+                    (c4, e4, e_right),
+                    (d4, f4, true),
+                    (e4, g4, true),
+                ],
+                phrase,
+                500.0,
+            )
+        };
+        for phrase in 110..120 {
+            assert_eq!(t.record(&skip_line(phrase, false)), None);
+        }
+        let weak: Vec<String> = t.current_items().iter().filter(|i| !i.3).map(|i| i.0.name()).collect();
+        assert_eq!(weak, ["E4"]);
+        assert!(!t.unlock().beat);
+        // The phrases now bring E4 after a 3rd more than they would with it secure.
+        let into_e_by_3rd = |t: &mut Trainer| -> usize {
+            (0..300)
+                .map(|_| {
+                    let p = t.next_phrase(0.0, 1_000);
+                    p.items
+                        .windows(2)
+                        .filter(|w| w[1] == e4 && w[1].diatonic.abs_diff(w[0].diatonic) == 2)
+                        .count()
+                })
+                .sum()
+        };
+        let weak_count = into_e_by_3rd(&mut t);
+        // E4 right after skips now: on to the beat once it is secure there too.
+        let mut phrase = 120;
+        while !t.unlock().beat && phrase < 140 {
+            t.record(&skip_line(phrase, true));
+            phrase += 1;
+        }
+        assert!(t.unlock().beat, "{:?}", t.current_items());
+        let mut secure = trained_to(skips, 1_000);
+        for phrase in 100..110 {
+            secure.record(&skip_line(phrase, true));
+        }
+        let secure_count = into_e_by_3rd(&mut secure);
+        assert!(weak_count > secure_count * 3 / 2, "{weak_count} against {secure_count}");
+    }
+
+    #[test]
+    fn a_pause_is_not_slow_reading() {
+        let c4 = item(&LESSONS[0], C4, 0);
+        let mut s = Stats::default();
+        for (i, ms) in [500.0, 32_000.0, 500.0, 500.0, 500.0, 500.0].into_iter().enumerate() {
+            s.add(&attempt(c4, i64::try_from(i).unwrap(), true, ms));
+        }
+        assert_eq!(s.median_secs(), Some(0.5));
+        assert!(s.secure());
     }
 
     #[test]
@@ -2076,14 +2410,14 @@ mod tests {
         assert_eq!(
             Beat::start(1.5).bpm(),
             40,
-            "slow reading: the slowest marking (32 wanted)"
+            "slow reading: the slowest marking (20 wanted)"
         );
         assert_eq!(
             Beat::start(0.2).bpm(),
             BEAT_START_MAX,
-            "fast reading: no faster than 100"
+            "fast reading: no faster than 72"
         );
-        assert_eq!(Beat::start(1.0).bpm(), 48);
+        assert_eq!(Beat::start(0.5).bpm(), 60);
     }
 
     /// The lessons of 200 phrases from `t` at `now_ms`.
@@ -2105,9 +2439,10 @@ mod tests {
         let later = lessons_read(&mut t, start + 30 * 24 * 3_600_000);
         let review = later.iter().filter(|&&l| l == 0).count();
         assert!((20..100).contains(&review), "{review} of 200");
-        // A right-hand note gone weak comes back without waiting to be due.
-        let c4 = item(&LESSONS[0], C4, 0);
-        let wrong: Vec<Attempt> = (0..6).map(|i| attempt(c4, 1_000 + i, false, 3_000.0)).collect();
+        // A right-hand note gone weak (after a 3rd, as the lesson was passed) comes back without
+        // waiting to be due.
+        let (c4, e4) = (item(&LESSONS[0], C4, 0), item(&LESSONS[0], C4 + 2, 0));
+        let wrong = pairs_line(&[(e4, c4, false); 6], 1_000, 600.0);
         t.record(&wrong);
         let weak = lessons_read(&mut t, start + 60_000);
         assert!(weak.contains(&0), "{weak:?}");
@@ -2146,7 +2481,11 @@ mod tests {
         }
         let begins = begins.expect("the lesson goes on the beat");
         assert_eq!(session.trainer.lesson().name, LESSONS[0].name);
-        assert_eq!(begins.bpm(), 60, "0.8 s a note waiting: a beat of 1 s");
+        assert_eq!(
+            begins.bpm(),
+            40,
+            "0.8 s a note waiting: a beat of 1.6 s, the slowest marking"
+        );
         // Then every note on its beat, with the click, until the lesson is done.
         let mut run = session.run(false, 0);
         let mut done = None;

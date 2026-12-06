@@ -1,6 +1,26 @@
 # onezan: status
 
-Last updated: 2026-12-02. Read this first when resuming.
+Last updated: 2026-12-06. Read this first when resuming.
+
+## Handoff (2026-12-06)
+
+The user played the first lesson with a real keyboard (on their own machine; never look for
+their practice data on this dev machine). Found and fixed:
+
+- **Skips went straight to the metronome**: a note was secure on its own, so the skips step
+  (no new note) passed on its first line, one made before skips came in. Now each note is
+  graded per **layer**, by how it was come to (after a step, a 3rd, ... or as a line's first
+  note), and a step is passed on the layer it teaches; phrases bring a note weak on a layer more
+  often that way; the progress window shows a grid of notes against layers (DESIGN.md, "Sight
+  reading"). The user's history replayed puts them at the skips step, each note after a 3rd.
+- **The metronome started at 96** for a player reading 0.5 s a note: now half the waiting speed,
+  at most 72.
+- A 32 s pause counted as a slow note: waits over 10 s now count as right or wrong only.
+- The progress window's ticks showed as boxes (font had no ✓).
+
+Still open from the session: a drawing glitch when a run stopped ("a line went by unplayed"):
+overlapping text, a bar twice as long. Not reproduced here (looked clean at 765 px wide); the
+user sends a screenshot next time. Next: the user plays skips and the beat step again.
 
 ## Handoff (2026-12-02)
 

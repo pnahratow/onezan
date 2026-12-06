@@ -699,15 +699,27 @@ The trainer (`crates/music/src/reading.rs`; plan in ROADMAP.md, research in docs
 "Learn sight reading" on the feature button switches it on (remembered); it always uses the staff,
 the keyboard shows no scale, and the scale and song controls are hidden.
 
-- **What is tracked**: items, a note on its staff as the key writes it (`Item`). Each item keeps
-  its last 20 attempts (`Stats`): first key right or not, and the time to it (waiting) or
-  whether on time (playing along). Secure: at least 6 attempts, 90% right, median time at most
-  1.5 s (no times, played along: on time is fast enough). The strength bar is right share ×
+- **What is tracked**: items, a note on its staff as the key writes it (`Item`), graded apart
+  on each **layer** (`Layer`): how it was come to, by the size of the move into it (up and down
+  alike): after a step or the same note, a 3rd, a 4th, a 5th, a 6th or more, or as a line's
+  first note. A note right after a step may only be the direction followed; a larger move asks
+  which note it is, and as a first note there is nothing to go by (the user's point,
+  2026-12-06: secure after steps is not secure; seen in the history too, 98% right after a step,
+  84% as a first note). The layer is worked out from the order of a phrase's attempts, so the
+  history needs nothing new. Each note on each layer keeps its last 20 attempts (`Stats`): first
+  key right or not, and the time to it (waiting) or whether on time (playing along); a wait over
+  10 s is a pause, its time left out. Secure: at least 6 attempts, 90% right, median time at
+  most 1.5 s (no times, played along: on time is fast enough). The strength bar is right share ×
   speed × attempts-so-far (up to 6); how much an item needs practice is one minus that, plus
   0.5 when it is due.
-- **Spaced repetition**: boxes of 0, 2, 10, 60 minutes, 1, 3 and 7 days. A good answer once an
-  item is due moves it up a box (more good answers in the same sitting do not: they are one
-  review); a wrong or slow one drops it two boxes, due at once.
+- **What a step is passed on** (`Trainer::gate`): every note of the step secure on the layer
+  the step teaches: after a step at first, after a 3rd once skips come in, after a 5th at 5ths,
+  or as large a move as the step's other notes allow (in C position only C and G are a 5th
+  apart: D and F are passed on 4ths, E on 3rds). The first-note layer passes nothing; it is
+  shown and phrases start on a note weak there more often.
+- **Spaced repetition**: per note and layer, boxes of 0, 2, 10, 60 minutes, 1, 3 and 7 days. A
+  good answer once due moves it up a box (more good answers in the same sitting do not: they
+  are one review); a wrong or slow one drops it two boxes, due at once.
 - **Lessons** (`LESSONS`, 15, method-book order: right hand C position steps then skips, left
   hand, G and F positions, 4ths and 5ths, the whole staff, ledger lines, keys). A lesson's notes
   come in one at a time (`unlocks`), each once all so far are secure; "New note: F4" says so.
@@ -716,7 +728,10 @@ the keyboard shows no scale, and the scale and song controls are hidden.
   of the last 50 again. Review: up to 30% come from earlier lessons, but only those with a
   note due for review or gone weak (a lesson known well stays away until its review time), and
   none while a new lesson is at its first step. A review line is marked "Review: ..." in the
-  music's upper left. Weak and due notes are picked more; a note just come in appears at least twice
+  music's upper left. Weak and due notes are picked more, by layer: the next note is weighted by
+  how much it needs practice on the layer the move to it would be (a note weak after a 3rd comes
+  after a 3rd more), the first note by its first-note layer (mostly the key note or its chord,
+  other notes a quarter as often). A note just come in appears at least twice
   until it has three attempts. In a five-finger position lesson the first note shows its finger
   (as exam tests print it) until that note is secure; the rest follow from the position, which
   the music's upper left names (`Lesson::hand_position`). Beyond one position, no fingering.
@@ -738,16 +753,20 @@ the keyboard shows no scale, and the scale and song controls are hidden.
 - **The progress window** ("Progress" in sight reading's controls row, shown only while sight
   reading is; `Trainer::report`,
   `reading_view.rs`): the step and what comes next, with each note of the step still short of
-  secure and the rule it is short of ("3 of 6 tries", "86% right first time, needs 90%"); a table
-  of notes with each rule met (green) or not (amber), the strength bar, when it is due for
-  review and its box, and how much phrases pick it; the way through the lessons with the steps
+  secure on the step's layer and the rule it is short of ("E4 after a 3rd: 3 of 6 tries"); a
+  grid of every note against every layer read, a bar each, the cells the step waits for framed;
+  a table of what the step waits for with each rule met (green) or not (amber), the strength
+  bar, when it is due for review and its box, and how much phrases pick it (everything else
+  read in a table folded away); the way through the lessons with the steps
   reached (hover: when); a row a day from the history (`progress::reading_days`); and the rules
   in words with the numbers the code uses.
 - **On the beat** (being tried, 2026-12-03; `Beat`): a lesson's last step plays its notes with
   the click (research section 10.3: waiting for new material, the click once it is secure).
   When it begins the run stops on a card ("Now on the beat"), "Wait for me" goes off and the
-  metronome is set: a beat 1.25 times the median time a note took waiting, down to a marking,
-  between 40 and 100. Two good lines in a row (7 of 8 on time) move the click up a marking, two
+  metronome is set: a beat twice the median time a note took waiting, down to a marking,
+  between 40 and 72 (at first 1.25 times and up to 100: a player reading 0.5 s a note got 96 and
+  kept up with half the notes, 2026-12-06; waiting, the next note is read while this one is
+  played, so the waiting time flatters). Two good lines in a row (7 of 8 on time) move the click up a marking, two
   missed lines down one; two good lines two markings above the start finish the lesson ("Wait
   for me" back on). Only lines of the lesson played with the click count. The upper left shows
   the tempo, the goal and the lines in a row. Nothing new is stored: the tempo follows from the

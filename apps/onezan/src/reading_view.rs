@@ -4,7 +4,8 @@
 
 use egui::{Color32, RichText, Ui};
 use onezan_music::reading::{
-    BEAT_CLEAN, BOX_MINUTES, CURRENT_SHARE, Day, ItemRow, RECENT, Report, SECURE_MIN, SECURE_RIGHT, SECURE_SECS,
+    BEAT_CLEAN, BOX_MINUTES, CURRENT_SHARE, Day, ItemRow, LAYERS, Layer, PAUSE_SECS, RECENT, Report, SECURE_MIN,
+    SECURE_RIGHT, SECURE_SECS,
 };
 
 /// The theme's colours ([`crate::palette`]): a rule met, short of, and the bars.
@@ -27,16 +28,30 @@ pub fn show(ui: &mut Ui, report: &Report, days: &[Day], now_ms: i64) {
         ui.add_space(8.0);
         next_step(ui, report);
         ui.add_space(8.0);
+        ui.label(RichText::new("Each note, by how it was come to").strong())
+            .on_hover_text(
+                "A note right after a step may be the direction followed; after a skip or as a line's first note it \
+             has to be known. Framed: what this step waits for.",
+            );
+        layer_grid(ui, report);
+        ui.add_space(8.0);
         let (step, earlier): (Vec<&ItemRow>, Vec<&ItemRow>) = report.items.iter().partition(|i| i.in_step);
-        ui.label(RichText::new("This step's notes").strong());
+        ui.label(RichText::new("What this step waits for").strong());
         notes(ui, "step", &step);
         if !earlier.is_empty() {
             ui.add_space(8.0);
-            ui.label(RichText::new("Earlier notes").strong()).on_hover_text(format!(
-                "Reviewed in about {:.0}% of phrases, the lesson most in need first",
-                (1.0 - CURRENT_SHARE) * 100.0
-            ));
-            notes(ui, "earlier", &earlier);
+            egui::CollapsingHeader::new(RichText::new("Everything else read").strong())
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Earlier lessons are reviewed in about {:.0}% of phrases, the one most in need first.",
+                            (1.0 - CURRENT_SHARE) * 100.0
+                        ))
+                        .weak(),
+                    );
+                    notes(ui, "earlier", &earlier);
+                });
         }
         ui.add_space(8.0);
         egui::CollapsingHeader::new(RichText::new("The way through the lessons").strong())
@@ -102,13 +117,74 @@ fn next_step(ui: &mut Ui, r: &Report) {
         ui.label("Comes in after the next phrase.");
         return;
     }
-    ui.label("It comes in once every note of this step is secure. Still to go:");
+    ui.label(
+        "It comes in once every note of this step is secure the way the step reads it: after a step, a 3rd, \
+         ... (a note known after steps can still be a guess after skips). Still to go:",
+    );
     for i in waiting {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(format!("  {}", i.name)).strong());
+            ui.label(RichText::new(format!("  {} {}", i.name, i.layer.after())).strong());
             ui.label(RichText::new(short_of(i).join(", ")).color(short(ui)));
         });
     }
+}
+
+/// Every note against every layer read: a bar each (green when secure), the cells the step is
+/// passed on marked. Shows at a glance which notes are known and which only followed.
+fn layer_grid(ui: &mut Ui, r: &Report) {
+    let used: Vec<Layer> = LAYERS
+        .into_iter()
+        .filter(|l| r.items.iter().any(|i| i.layer == *l))
+        .collect();
+    // The notes in the order they first appear (the step's first), each once per clef.
+    let mut notes: Vec<(&str, onezan_music::notation::Clef)> = Vec::new();
+    for i in &r.items {
+        if !notes.contains(&(i.name.as_str(), i.clef)) {
+            notes.push((i.name.as_str(), i.clef));
+        }
+    }
+    egui::Grid::new("layers").spacing([10.0, 4.0]).show(ui, |ui| {
+        ui.label(RichText::new("After").weak())
+            .on_hover_text("How the note was come to: the move into it, or as a line's first note");
+        for l in &used {
+            ui.label(RichText::new(l.name()).weak()).on_hover_text(l.after());
+        }
+        ui.end_row();
+        for (name, clef) in notes {
+            ui.label(RichText::new(name).strong());
+            for l in &used {
+                match r
+                    .items
+                    .iter()
+                    .find(|i| i.name == name && i.clef == clef && i.layer == *l)
+                {
+                    Some(i) => {
+                        let colour = if i.secure { good(ui) } else { accent(ui) };
+                        let cell = bar(ui, i.strength, colour);
+                        if i.in_step {
+                            ui.painter().rect_stroke(
+                                cell.rect.expand(2.0),
+                                3.0,
+                                egui::Stroke::new(1.0, accent(ui)),
+                                egui::StrokeKind::Outside,
+                            );
+                        }
+                        cell.on_hover_text(format!(
+                            "{} {}: {} tries{}",
+                            i.name,
+                            i.layer.after(),
+                            i.tries,
+                            if i.in_step { " (the step waits for this)" } else { "" }
+                        ));
+                    }
+                    None => {
+                        ui.label(RichText::new("–").weak());
+                    }
+                }
+            }
+            ui.end_row();
+        }
+    });
 }
 
 /// The rules a note is short of, as the player would say them.
@@ -139,6 +215,11 @@ fn notes(ui: &mut Ui, id: &str, rows: &[&ItemRow]) {
             ui.label(RichText::new(text).weak()).on_hover_text(hover);
         };
         head(ui, "Note", "The note, on its staff".to_owned());
+        head(
+            ui,
+            "After",
+            "How it was come to: the move into it, or as a line's first note. Each is graded apart".to_owned(),
+        );
         head(
             ui,
             "Tries",
@@ -177,6 +258,7 @@ fn notes(ui: &mut Ui, id: &str, rows: &[&ItemRow]) {
         for i in rows {
             let name = ui.label(RichText::new(&i.name).strong());
             name.on_hover_text(format!("{} ({:?} clef)", i.lesson, i.clef));
+            ui.label(i.layer.name()).on_hover_text(i.layer.after());
             let tries = format!("{}", i.counted);
             ui.label(met(ui, tries, i.counted >= SECURE_MIN))
                 .on_hover_text(format!("{} all told", i.tries));
@@ -272,7 +354,7 @@ fn path(ui: &mut Ui, r: &Report, now_ms: i64) {
             ui.label(if reached { name } else { name.weak() });
             for (k, step) in r.steps.iter().enumerate().take(end).skip(i) {
                 let text = match k.cmp(&r.level) {
-                    std::cmp::Ordering::Less => RichText::new(format!("✓ {}", step.adds)).color(good(ui)),
+                    std::cmp::Ordering::Less => RichText::new(format!("✔ {}", step.adds)).color(good(ui)),
                     std::cmp::Ordering::Equal => RichText::new(format!("▶ {}", step.adds)).color(accent(ui)).strong(),
                     std::cmp::Ordering::Greater => RichText::new(&step.adds).weak(),
                 };
@@ -336,6 +418,16 @@ fn rules(ui: &mut Ui) {
         "The next note (or lesson, or larger move) comes in once every note of the step is secure, one at \
          a time, in the order the method books use."
             .to_owned(),
+        "Each note is graded apart by how it was come to: after a step (or the same note), a 3rd, a 4th, a 5th, \
+         a 6th or more, or as a line's first note. Right after a step can be the direction followed; a larger \
+         move asks which note it is. A step is passed when every note is secure on the layer it teaches: after \
+         a step at first, after a 3rd once skips come in, after a 5th (or as far as the position allows) at \
+         5ths. Phrases bring a note weak on a layer more often that way."
+            .to_owned(),
+        format!(
+            "Waiting, a note that took over {PAUSE_SECS:.0} s was a pause: it counts as right or wrong, its time \
+             does not."
+        ),
         format!(
             "About {:.0}% of phrases come from the current step, the rest review an earlier lesson, the one \
              most in need.",
