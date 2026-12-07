@@ -9,6 +9,18 @@ still has to be done for 0.3.0, even for checks done here.
 
 ## Owed
 
+### The screen stays on while playing (branch `polish-0.3`, 2026-12-07)
+
+Seen on the dev VM (no hypridle there): a MIDI note makes onezan ask for the inhibit; the VM has
+no ScreenSaver service, so it logs "cannot keep the screen on" and goes on. Owed:
+
+- On Omarchy with hypridle: play past the idle timeout with only the MIDI keyboard; the screen
+  neither dims, locks nor sleeps. `hyprctl` or hypridle's log shows the inhibit while playing.
+- Stop playing and leave it: about 10 minutes after the last note (metronome off), the usual
+  idle timeout starts again.
+- The metronome running alone keeps it on; stopping it lets go.
+- On Windows: the display stays on while playing (`powercfg /requests` lists onezan).
+
 ### German, and note names (branch `polish-0.3`, 2026-12-07)
 
 Seen on Linux (Hyprland, 765 points wide) with `LANG=de_DE.UTF-8`: the main window and Options

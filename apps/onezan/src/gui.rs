@@ -358,6 +358,9 @@ struct App {
     held_before: Vec<u8>,
     /// Notes played on the keyboard with a scale shown, for the scale's tip.
     scale_notes: u32,
+    /// When a key was last struck, and the request keeping the screen on while onezan is played.
+    last_note: Option<Instant>,
+    awake: crate::awake::Awake,
     /// How late the player's notes arrive after the click heard (ms), from the timing
     /// calibration: taken off every note when judging.
     timing_offset_ms: f64,
@@ -502,6 +505,8 @@ impl App {
             note_names,
             held_before: Vec::new(),
             scale_notes: 0,
+            last_note: None,
+            awake: crate::awake::Awake::new(),
         }
     }
 
@@ -1410,11 +1415,26 @@ impl App {
         }
     }
 
+    /// Keeps the screen on while onezan is played (see `awake`); while that rests on the last
+    /// note alone, a frame comes when it runs out, so the screen may sleep then.
+    fn keep_awake(&mut self, ctx: &egui::Context) {
+        let going = self.metronome().is_some_and(|m| m.is_on())
+            || self.features.active.practice().is_some_and(Practice::running);
+        let (on, until) = crate::awake::wanted(self.last_note, Instant::now(), going);
+        self.awake.set(on);
+        if let Some(d) = until {
+            ctx.request_repaint_after(d);
+        }
+    }
+
     /// The feature's frame: the keys struck since the last one (the keyboard's with when they
     /// arrived, to the millisecond, less the calibrated delay; the mouse's now).
     fn tick(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         let struck = self.keys.take_presses();
+        if !struck.is_empty() {
+            self.last_note = Some(now);
+        }
         let mouse = std::mem::replace(&mut self.mouse_before, self.mouse_key);
         if self.calibrating.is_some() {
             self.calibrate(&struck, now, ctx);
@@ -2499,6 +2519,7 @@ impl eframe::App for App {
         }
         self.follow_tips();
         self.keep_settings(ctx);
+        self.keep_awake(ctx);
         if ctx.input(|i| i.viewport().close_requested()) {
             // The editor goes while its window is still there.
             drop(self.embedded.borrow_mut().take());

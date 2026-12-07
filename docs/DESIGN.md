@@ -780,6 +780,18 @@ the keyboard shows no scale, and the scale and song controls are hidden.
   later lesson's notes while waiting, keeps that lesson done. The player can still change "Wait for me" or the tempo; a tempo
   set by hand stays until the trainer moves it.
 
+## Keeping the screen on
+
+Playing a MIDI keyboard is no input the desktop sees, so its screensaver, lock or idle suspend
+would come on mid-practice. `awake.rs` keeps the screen on while onezan is played: a note in
+the last 10 minutes, or the metronome or a run going; left open and untouched, the screen
+sleeps as usual (a frame is asked for when the 10 minutes run out, so the request is let go
+then). The request goes through the `keepawake` crate: on Linux the desktop's
+`org.freedesktop.ScreenSaver` inhibit (hypridle on Omarchy, KDE, ...) and logind's idle lock;
+on Windows the display-required power request. Taking and releasing it talks to D-Bus, so a
+thread of its own does that. Where nothing offers the inhibit, a warning is logged once per
+playing spell and nothing else changes (seen on the dev VM: "The name is not activatable").
+
 ## Languages and note names
 
 - **The UI's text** is in Project Fluent files, `apps/onezan/i18n/<lang>.ftl` (English and
