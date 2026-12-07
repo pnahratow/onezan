@@ -77,6 +77,12 @@ pub struct Settings {
     /// "light"; missing: dark.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
+    /// The UI's language ("en", "de"); missing: the system's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// How notes are named ("abc", "ahc", "doremi"); missing: the language's way.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note_names: Option<String>,
     /// The built-in piano's volume (1.0: its own level); missing: 1.0.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub piano_volume: Option<f32>,

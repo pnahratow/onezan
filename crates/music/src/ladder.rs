@@ -75,25 +75,6 @@ impl Speed {
     pub fn notes_per_minute(self) -> u32 {
         self.bpm.saturating_mul(u32::from(self.per_beat.max(1)))
     }
-
-    /// "88", or "112 ×2" for two notes a click.
-    #[must_use]
-    pub fn short(self) -> String {
-        match self.per_beat {
-            0 | 1 => self.bpm.to_string(),
-            n => format!("{} ×{n}", self.bpm),
-        }
-    }
-
-    /// "88", or "112, two notes a click".
-    #[must_use]
-    pub fn long(self) -> String {
-        match self.per_beat {
-            0 | 1 => self.bpm.to_string(),
-            2 => format!("{}, two notes a click", self.bpm),
-            n => format!("{}, {n} notes a click", self.bpm),
-        }
-    }
 }
 
 /// The highest tempo with four notes a click: about 10 notes a second.
@@ -150,20 +131,6 @@ pub fn after(e: &Evenness, s: Speed) -> Speed {
     if on_time >= NEAR_MISS * all { s } else { previous(s) }
 }
 
-/// What the end of a run says about the ladder: clean or not, and the speed of the next run.
-#[must_use]
-pub fn verdict(clean: bool, s: Speed, next: Speed) -> String {
-    let (now, then) = (s.long(), next.long());
-    match (clean, next.notes_per_minute().cmp(&s.notes_per_minute())) {
-        (true, std::cmp::Ordering::Greater) => format!("Clean at {now}: next {then}"),
-        (true, _) => format!("Clean at {now}, the top of the ladder"),
-        (false, std::cmp::Ordering::Less) => format!("Many notes missed: down to {then}"),
-        (false, _) => {
-            format!("Not clean yet (every note on time, timing within ±{CLEAN_SPREAD_MS:.0} ms): again at {now}")
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,8 +183,6 @@ mod tests {
         assert!(s.windows(2).all(|w| w[0].notes_per_minute() < w[1].notes_per_minute()));
         // Three notes a click (chosen by hand) climbs to the next step that is faster.
         assert_eq!(next(Speed { bpm: 80, per_beat: 3 }), two(126), "240, then 252");
-        assert_eq!(two(112).short(), "112 ×2");
-        assert_eq!(two(112).long(), "112, two notes a click");
     }
 
     #[test]
@@ -266,17 +231,17 @@ mod tests {
 
     #[test]
     fn gauges_rate_each_measure() {
-        use crate::song::Grade;
+        use crate::song::{Grade, Measure};
         let mut e = run(29, 29, Some(14.0));
         e.lean_ms = Some(-18.0);
         e.hands_apart_ms = Some(40.0);
         let g = e.gauges();
-        let find = |label: &str| g.iter().find(|x| x.label == label).unwrap();
-        assert_eq!(find("Timing evenness").grade(), Grade::Good);
-        assert_eq!(find("Early · late").grade(), Grade::Fair);
-        assert_eq!(find("Early · late").text, "18 ms early");
-        assert_eq!(find("Loudness evenness").grade(), Grade::Good);
-        assert_eq!(find("Hands together").grade(), Grade::Poor);
+        let find = |m: Measure| g.iter().find(|x| x.measure == m).unwrap();
+        assert_eq!(find(Measure::Timing).grade(), Grade::Good);
+        assert_eq!(find(Measure::Lean).grade(), Grade::Fair);
+        assert_eq!(find(Measure::Lean).value, -18.0);
+        assert_eq!(find(Measure::Loudness).grade(), Grade::Good);
+        assert_eq!(find(Measure::HandsApart).grade(), Grade::Poor);
         // Waiting has no timing: loudness only.
         let w = Evenness {
             spread_ms: None,
@@ -285,18 +250,5 @@ mod tests {
             ..e
         };
         assert_eq!(w.gauges().len(), 1);
-    }
-
-    #[test]
-    fn the_verdict_says_where_the_next_run_is() {
-        assert_eq!(verdict(true, one(88), one(92)), "Clean at 88: next 92");
-        assert!(verdict(false, one(88), one(88)).ends_with("again at 88"));
-        let top = Speed { bpm: 160, per_beat: 4 };
-        assert!(verdict(true, top, top).contains("top"));
-        assert_eq!(verdict(false, one(88), one(84)), "Many notes missed: down to 84");
-        assert_eq!(
-            verdict(true, one(208), Speed { bpm: 108, per_beat: 2 }),
-            "Clean at 208: next 108, two notes a click"
-        );
     }
 }

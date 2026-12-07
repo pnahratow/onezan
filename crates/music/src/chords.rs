@@ -111,11 +111,70 @@ impl Kind {
 pub enum Reading {
     Chord(Chord),
     /// Keys that make no chord: their names, lowest first, and for two pitch classes (or one in
-    /// octaves) the interval between them.
+    /// octaves) the interval between them, in semitones (1 to 11; 12 an octave).
     Notes {
         notes: String,
-        interval: Option<&'static str>,
+        tones: Vec<Spelled>,
+        interval: Option<u8>,
     },
+}
+
+/// A note as written: its letter (0 = C) and alteration (1 a sharp, -1 a flat, 2 and -2 the
+/// doubles). The app names it the user's way (ABC, AHC or Do Re Mi); `name` is the English one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Spelled {
+    pub letter: u8,
+    pub alter: i8,
+}
+
+impl Spelled {
+    /// `pc` written with `letter`; out of context (as [`default_spelling`]) when that would take
+    /// more than two accidentals.
+    #[must_use]
+    pub fn of(letter: u8, pc: u8) -> Self {
+        let natural = NATURAL.get(usize::from(letter % 7)).copied().unwrap_or(0);
+        let alter = match pc.wrapping_add(12).wrapping_sub(natural) % 12 {
+            0 => 0,
+            1 => 1,
+            2 => 2,
+            11 => -1,
+            10 => -2,
+            _ => return default_spelling(pc),
+        };
+        Self {
+            letter: letter % 7,
+            alter,
+        }
+    }
+
+    /// Its English name: "F#", "Bbb".
+    #[must_use]
+    pub fn name(self) -> String {
+        let accidental = match self.alter {
+            1 => "#",
+            2 => "##",
+            -1 => "b",
+            -2 => "bb",
+            _ => "",
+        };
+        format!(
+            "{}{accidental}",
+            LETTERS.get(usize::from(self.letter)).copied().unwrap_or("?")
+        )
+    }
+}
+
+/// A note out of context: the major key spellings (Db, Eb, F#, Ab, Bb).
+#[must_use]
+pub fn default_spelling(pc: u8) -> Spelled {
+    let letter = root_spelling(pc, false).0;
+    let natural = NATURAL.get(usize::from(letter)).copied().unwrap_or(0);
+    let alter = match pc.wrapping_add(12).wrapping_sub(natural) % 12 {
+        1 => 1,
+        11 => -1,
+        _ => 0,
+    };
+    Spelled { letter, alter }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +185,14 @@ pub struct Chord {
     pub name: String,
     /// The chord's notes as played, lowest first, each pitch class once: "E G C".
     pub notes: String,
+    /// The same, as values: the root, the chord's kind as its symbol's suffix ("", "m", "maj7"),
+    /// the bass when it is not the root, which inversion that is (1 to 3; none: some other
+    /// note in the bass) and the notes.
+    pub root: Spelled,
+    pub quality: &'static str,
+    pub bass: Option<Spelled>,
+    pub inversion: Option<u8>,
+    pub tones: Vec<Spelled>,
 }
 
 /// What `keys` (MIDI keys, any order) are; `None` for no keys.
@@ -148,30 +215,14 @@ pub fn read(keys: &[u8]) -> Option<Reading> {
         return Some(Reading::Chord(chord));
     }
     let notes = played.iter().map(|&pc| default_name(pc)).collect::<Vec<_>>().join(" ");
+    let tones = played.iter().map(|&pc| default_spelling(pc)).collect();
     let interval = match played.as_slice() {
-        [_] if keys.len() > 1 => Some("octave"),
-        [low, high] => INTERVALS
-            .get(usize::from(high.wrapping_add(12).wrapping_sub(*low) % 12))
-            .copied(),
+        [_] if keys.len() > 1 => Some(12),
+        [low, high] => Some(high.wrapping_add(12).wrapping_sub(*low) % 12),
         _ => None,
     };
-    Some(Reading::Notes { notes, interval })
+    Some(Reading::Notes { notes, tones, interval })
 }
-
-const INTERVALS: [&str; 12] = [
-    "unison",
-    "minor second",
-    "major second",
-    "minor third",
-    "major third",
-    "perfect fourth",
-    "tritone",
-    "perfect fifth",
-    "minor sixth",
-    "major sixth",
-    "minor seventh",
-    "major seventh",
-];
 
 /// The best reading of `played` (pitch classes, lowest first) over `bass`.
 fn best_chord(played: &[u8], bass: u8) -> Option<Chord> {
@@ -209,8 +260,21 @@ fn chord(played: &[u8], bass: u8, root: u8, k: &Kind) -> Chord {
         let semis = pc.wrapping_add(12).wrapping_sub(root) % 12;
         k.tones.iter().find(|t| t.0 == semis).copied()
     };
-    let name_of = |pc: u8| tone(pc).map_or_else(|| default_name(pc), |t| spell(letter.wrapping_add(t.1) % 7, pc));
+    let spelled = |pc: u8| {
+        tone(pc).map_or_else(
+            || default_spelling(pc),
+            |t| Spelled::of(letter.wrapping_add(t.1) % 7, pc),
+        )
+    };
+    let name_of = |pc: u8| spelled(pc).name();
     let notes = played.iter().map(|&pc| name_of(pc)).collect::<Vec<_>>().join(" ");
+    let tones = played.iter().map(|&pc| spelled(pc)).collect();
+    let inversion = match tone(bass).map(|t| t.1) {
+        Some(2) => Some(1),
+        Some(4) => Some(2),
+        Some(6) => Some(3),
+        _ => None,
+    };
     let mut symbol = format!("{root_name}{}", k.symbol);
     let mut name = format!("{root_name} {}", k.name);
     if bass != root {
@@ -224,7 +288,16 @@ fn chord(played: &[u8], bass: u8, root: u8, k: &Kind) -> Chord {
         };
         name = format!("{name}, {position}");
     }
-    Chord { symbol, name, notes }
+    Chord {
+        symbol,
+        name,
+        notes,
+        root: Spelled::of(letter, root),
+        quality: k.symbol,
+        bass: (bass != root).then(|| spelled(bass)),
+        inversion: inversion.filter(|_| bass != root),
+        tones,
+    }
 }
 
 /// The natural pitch class of each letter, C to B.
@@ -260,24 +333,12 @@ pub fn letter_of(pc: u8, signature: Option<i8>) -> u8 {
 /// when it would need more than two.
 #[must_use]
 pub fn spell(letter: u8, pc: u8) -> String {
-    let natural = NATURAL.get(usize::from(letter)).copied().unwrap_or(0);
-    let accidental = match pc.wrapping_add(12).wrapping_sub(natural) % 12 {
-        0 => "",
-        1 => "#",
-        2 => "##",
-        11 => "b",
-        10 => "bb",
-        _ => return default_name(pc),
-    };
-    format!(
-        "{}{accidental}",
-        LETTERS.get(usize::from(letter)).copied().unwrap_or("?")
-    )
+    Spelled::of(letter, pc).name()
 }
 
 /// A note's name out of context: the major key spellings (Db, Eb, F#, Ab, Bb).
 fn default_name(pc: u8) -> String {
-    root_spelling(pc, false).1
+    default_spelling(pc).name()
 }
 
 /// A fingering for `keys` held together, as (key, hand, finger): only where the sources agree,
@@ -500,6 +561,11 @@ mod tests {
             for kind in &KINDS {
                 let c = chord(&voiced(root, kind, 0));
                 assert_eq!(c.symbol, format!("{}{}", root_name(root, kind), kind.symbol));
+                // The values say the same as the text.
+                assert_eq!(format!("{}{}", c.root.name(), c.quality), c.symbol);
+                let tones: Vec<String> = c.tones.iter().map(|t| t.name()).collect();
+                assert_eq!(tones.join(" "), c.notes);
+                assert_eq!((c.bass, c.inversion), (None, None));
                 assert!(!c.name.contains(','), "{}: {}", c.symbol, c.name);
             }
         }
@@ -514,6 +580,8 @@ mod tests {
                     let c = chord(&voiced(root, kind, inv));
                     let bass = c.notes.split_whitespace().next().unwrap().to_owned();
                     assert_eq!(c.symbol, format!("{}{}/{bass}", root_name(root, kind), kind.symbol));
+                    assert_eq!(c.bass.map(Spelled::name), Some(bass));
+                    assert_eq!(c.inversion, u8::try_from(inv).ok());
                     assert!(c.name.ends_with(ordinal), "{}: {}", c.symbol, c.name);
                 }
             }
@@ -545,13 +613,13 @@ mod tests {
     fn keys_that_make_no_chord() {
         assert_eq!(read(&[]), None);
         let notes = |k: &[u8]| match read(k) {
-            Some(Reading::Notes { notes, interval }) => (notes, interval),
+            Some(Reading::Notes { notes, interval, .. }) => (notes, interval),
             other => panic!("{other:?}"),
         };
         assert_eq!(notes(&[60]), ("C".to_owned(), None));
-        assert_eq!(notes(&[60, 72]), ("C".to_owned(), Some("octave")));
-        assert_eq!(notes(&[60, 64]), ("C E".to_owned(), Some("major third")));
-        assert_eq!(notes(&[61, 63]), ("Db Eb".to_owned(), Some("major second")));
+        assert_eq!(notes(&[60, 72]), ("C".to_owned(), Some(12)));
+        assert_eq!(notes(&[60, 64]), ("C E".to_owned(), Some(4)));
+        assert_eq!(notes(&[61, 63]), ("Db Eb".to_owned(), Some(2)));
         assert_eq!(notes(&[60, 61, 62]), ("C Db D".to_owned(), None));
     }
 

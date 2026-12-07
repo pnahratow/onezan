@@ -279,7 +279,7 @@ pub const LESSONS: [Lesson; 15] = [
         thumb: Some(C3 + 5),
     },
     Lesson {
-        name: "Right hand, A minor with G sharp",
+        name: "Right hand, A minor with G#",
         hand: Hand::Right,
         sig: 0,
         tonic: C4 + 5,
@@ -377,7 +377,7 @@ impl Beat {
 
     /// Takes in a line: whether it was clean. Returns whether the lesson is done, and what
     /// changed, to say.
-    fn line(&mut self, clean: bool) -> (bool, Option<String>) {
+    fn line(&mut self, clean: bool) -> (bool, Option<News>) {
         if clean {
             self.missed = 0;
             self.clean = self.clean.saturating_add(1);
@@ -389,7 +389,7 @@ impl Beat {
                 return (true, None);
             }
             self.rung = self.rung.saturating_add(1);
-            return (false, Some(format!("Faster: {} a minute", self.bpm())));
+            return (false, Some(News::Faster(self.bpm())));
         }
         self.clean = 0;
         self.missed = self.missed.saturating_add(1);
@@ -398,8 +398,71 @@ impl Beat {
         }
         self.missed = 0;
         self.rung = self.rung.saturating_sub(1);
-        (false, Some(format!("Slower: {} a minute", self.bpm())))
+        (false, Some(News::Slower(self.bpm())))
     }
+}
+
+/// A step on, or a change of tempo, to tell the player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum News {
+    /// A new lesson begun (its index in [`LESSONS`]).
+    Lesson(usize),
+    /// A new note in the lesson.
+    Note(Item),
+    /// A larger move in the lesson: the largest now, in steps (2 a 3rd).
+    Moves {
+        moves: u8,
+        lesson: usize,
+    },
+    /// The lesson now on the beat, the click at this tempo.
+    Beat(u32),
+    Faster(u32),
+    Slower(u32),
+}
+
+/// How a line went: notes right (waiting: the first key; playing along: on time) of all, and
+/// waiting, the median time a note took.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Summary {
+    pub right: usize,
+    pub notes: usize,
+    pub paced: bool,
+    pub median_secs: Option<f64>,
+}
+
+impl Summary {
+    #[must_use]
+    pub fn of(attempts: &[Attempt]) -> Self {
+        let paced = attempts.iter().any(|a| a.paced);
+        Self {
+            right: attempts.iter().filter(|a| a.correct).count(),
+            notes: attempts.len(),
+            paced,
+            median_secs: (!paced)
+                .then(|| median(attempts.iter().filter_map(|a| a.ms).collect()))
+                .flatten()
+                .map(|ms| ms / 1000.0),
+        }
+    }
+}
+
+/// What a step brings in, for the progress window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Adds {
+    /// A lesson's first notes, moving at most `moves`.
+    Start { notes: Vec<Item>, moves: u8 },
+    /// Notes coming in.
+    Notes(Vec<Item>),
+    /// A larger move: the largest now, in steps.
+    Moves(u8),
+    /// The lesson on the beat, with the click.
+    Beat,
+}
+
+/// The index of `lesson` in [`LESSONS`].
+#[must_use]
+pub fn lesson_index(lesson: &Lesson) -> usize {
+    LESSONS.iter().position(|l| l.name == lesson.name).unwrap_or(0)
 }
 
 /// What is tracked: a note on a staff, and how it is written.
@@ -430,32 +493,22 @@ fn note_name(diatonic: i32, alter: i8) -> String {
 }
 
 impl Lesson {
-    /// What the hand does in this lesson, for the player (under the lesson's name, which says
-    /// the hand): the five-finger position it stays
-    /// in (assumed: the music never says), or that it moves and the fingering is the player's.
+    /// The five-finger position the hand stays in for the lesson (assumed: the music never
+    /// says), as the notes under the thumb and the little finger; none when the hand moves with
+    /// the music and the fingering is the player's.
     #[must_use]
-    pub fn hand_position(&self) -> String {
-        let Some(thumb) = self.thumb else {
-            return "Beyond one position: the hand moves with the music, so no fingering is given. Use \
-                    what is comfortable."
-                .to_owned();
-        };
+    pub fn position(&self) -> Option<(Item, Item)> {
+        let thumb = self.thumb?;
         let little = match self.hand {
             Hand::Right => thumb.saturating_add(4),
             Hand::Left => thumb.saturating_sub(4),
         };
-        // A note's alteration as the lesson plays it (none if it does not).
-        let name = |d: i32| {
+        // A note as the lesson plays it (with its alteration, if it has one).
+        let at = |d: i32| {
             let alter = self.notes.iter().find(|n| n.0 == d).map_or(0, |n| n.1);
-            note_name(d, alter)
+            item(self, d, alter)
         };
-        format!(
-            "A five-finger position: thumb on {}, little finger on {}, one finger for \
-             each key between. The hand stays there for the whole lesson, so each note keeps its \
-             finger. A phrase's first note shows it, until you know the note.",
-            name(thumb),
-            name(little),
-        )
+        Some((at(thumb), at(little)))
     }
 }
 
@@ -554,32 +607,6 @@ impl Layer {
             Self::Fifth => 3,
             Self::Wide => 4,
             Self::First => 5,
-        }
-    }
-
-    /// Short, for a column: "step", "3rd", "first".
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Step => "step",
-            Self::Third => "3rd",
-            Self::Fourth => "4th",
-            Self::Fifth => "5th",
-            Self::Wide => "6th+",
-            Self::First => "first",
-        }
-    }
-
-    /// After a note's name: "after a 3rd", "as a line's first note".
-    #[must_use]
-    pub const fn after(self) -> &'static str {
-        match self {
-            Self::Step => "after a step",
-            Self::Third => "after a 3rd",
-            Self::Fourth => "after a 4th",
-            Self::Fifth => "after a 5th",
-            Self::Wide => "after a 6th or more",
-            Self::First => "as a line's first note",
         }
     }
 }
@@ -917,7 +944,7 @@ impl Trainer {
     /// Takes in a phrase's attempts: each item's stats, the count of notes read, and the next
     /// step once every item of this one is secure. Returns the step's lesson name and the new
     /// note when the player moved on.
-    pub fn record(&mut self, attempts: &[Attempt]) -> Option<String> {
+    pub fn record(&mut self, attempts: &[Attempt]) -> Option<News> {
         if !attempts.is_empty() {
             self.read_phrases = self.read_phrases.saturating_add(1);
         }
@@ -975,7 +1002,7 @@ impl Trainer {
     }
 
     /// Moves on from step `u` after `attempts` (the last step stays). Returns what to say.
-    fn advance(&mut self, u: Unlock, attempts: &[Attempt]) -> Option<String> {
+    fn advance(&mut self, u: Unlock, attempts: &[Attempt]) -> Option<News> {
         if self.level.saturating_add(1) >= self.unlocks.len() {
             return None;
         }
@@ -987,18 +1014,18 @@ impl Trainer {
             .beat
             .then(|| Beat::start(self.waiting_median().unwrap_or(SECURE_SECS)));
         if let Some(b) = self.beat {
-            return Some(format!("Now on the beat: {} a minute", b.bpm()));
+            return Some(News::Beat(b.bpm()));
         }
         Some(if next.lesson != u.lesson {
-            format!("New: {}", lesson.name)
+            News::Lesson(next.lesson)
         } else if next.notes > u.notes {
             let n = lesson.notes.get(next.notes.saturating_sub(1)).copied();
-            n.map_or_else(
-                || format!("Next step in {}", lesson.name),
-                |(d, a)| format!("New note: {}", item(lesson, d, a).name()),
-            )
+            n.map_or(News::Lesson(next.lesson), |(d, a)| News::Note(item(lesson, d, a)))
         } else {
-            format!("Now with {} ({})", moves_name(next.moves), lesson.name)
+            News::Moves {
+                moves: next.moves,
+                lesson: next.lesson,
+            }
         })
     }
 
@@ -1010,9 +1037,10 @@ impl Trainer {
             let s = self.on_layer(*it, layer);
             ItemRow {
                 name: it.name(),
+                item: *it,
                 clef: it.clef,
                 layer,
-                lesson: lesson.name,
+                lesson: lesson_index(lesson),
                 in_step: gate.contains(&(*it, layer)),
                 tries: s.map_or(0, |s| s.attempts),
                 counted: s.map_or(0, |s| s.recent.len()),
@@ -1047,7 +1075,7 @@ impl Trainer {
                 let lesson = LESSONS.get(step.lesson).unwrap_or(&LESSONS[0]);
                 let before = i.checked_sub(1).and_then(|j| self.unlocks.get(j));
                 StepRow {
-                    lesson: lesson.name,
+                    lesson: lesson_index(lesson),
                     adds: adds(before, step),
                     reached_ms: i.checked_sub(1).and_then(|j| self.reached.get(j)).copied(),
                 }
@@ -1199,26 +1227,29 @@ impl Trainer {
     }
 }
 
-/// What a step brings in after `before`: a lesson's first notes and moves ("C4, D4, E4 in
-/// steps"), a note ("F4"), or a larger move ("skips (3rds)").
-fn adds(before: Option<&Unlock>, step: &Unlock) -> String {
+/// What a step brings in after `before`: a lesson's first notes and moves, notes, or a larger
+/// move.
+fn adds(before: Option<&Unlock>, step: &Unlock) -> Adds {
     let lesson = LESSONS.get(step.lesson).unwrap_or(&LESSONS[0]);
-    let names = |from: usize| -> Vec<String> {
+    let notes = |from: usize| -> Vec<Item> {
         lesson
             .notes
             .iter()
             .take(step.notes)
             .skip(from)
-            .map(|&(d, a)| item(lesson, d, a).name())
+            .map(|&(d, a)| item(lesson, d, a))
             .collect()
     };
     if step.beat {
-        return "on the beat, with the click".to_owned();
+        return Adds::Beat;
     }
     match before {
-        Some(b) if b.lesson == step.lesson && step.notes > b.notes => names(b.notes).join(", "),
-        Some(b) if b.lesson == step.lesson => moves_name(step.moves).to_owned(),
-        _ => format!("{} in {}", names(0).join(", "), moves_name(step.moves)),
+        Some(b) if b.lesson == step.lesson && step.notes > b.notes => Adds::Notes(notes(b.notes)),
+        Some(b) if b.lesson == step.lesson => Adds::Moves(step.moves),
+        _ => Adds::Start {
+            notes: notes(0),
+            moves: step.moves,
+        },
     }
 }
 
@@ -1242,9 +1273,10 @@ pub struct Report {
 /// A step on the way through the lessons.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepRow {
-    pub lesson: &'static str,
+    /// Its lesson's index in [`LESSONS`].
+    pub lesson: usize,
     /// What it brings in.
-    pub adds: String,
+    pub adds: Adds,
     /// When it was reached (none: the first step, or not yet).
     pub reached_ms: Option<i64>,
 }
@@ -1252,10 +1284,13 @@ pub struct StepRow {
 /// A note on a layer, and how it stands.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemRow {
+    /// Its English name ("F#4"), the same for the same note.
     pub name: String,
+    pub item: Item,
     pub clef: Clef,
     pub layer: Layer,
-    pub lesson: &'static str,
+    /// Its lesson's index in [`LESSONS`].
+    pub lesson: usize,
     /// The current step is passed on it: the next step waits for it to be secure.
     pub in_step: bool,
     /// Attempts all told, and how many of the last count ([`RECENT`] at most).
@@ -1342,16 +1377,6 @@ const fn pick_weight(need: f64) -> f64 {
 /// How much more a note is picked for leading into a weak move, against [`pick_weight`]'s 3:
 /// enough to bring the move up more often, not so much that lines circle round it.
 const LEAD_IN: f64 = 3.0;
-
-/// "steps", "skips", "4ths", "5ths".
-const fn moves_name(moves: u8) -> &'static str {
-    match moves {
-        0 | 1 => "steps",
-        2 => "skips (3rds)",
-        3 => "4ths",
-        _ => "5ths",
-    }
-}
 
 /// The item for a note of `lesson`.
 fn item(lesson: &Lesson, diatonic: i32, alter: i8) -> Item {
@@ -1625,8 +1650,8 @@ pub struct Session {
     phrases: Vec<Phrase>,
     judged: usize,
     /// How the last phrase went, and the last step on (shown above the music).
-    pub message: Option<String>,
-    pub news: Option<String>,
+    pub message: Option<Summary>,
+    pub news: Option<News>,
     /// The run has had no note judged yet: waiting, its first note's time is the time spent
     /// getting ready, not reading, so it is left out.
     fresh: bool,
@@ -1718,7 +1743,7 @@ impl Session {
                 continue;
             }
             let attempts = attempts_of(phrase, &judged, !run.wait, now_ms);
-            self.message = Some(summary(&attempts));
+            self.message = Some(Summary::of(&attempts));
             let before = self.trainer.lesson();
             let was_beat = self.trainer.beat().is_some();
             if let Some(news) = self.trainer.record(&attempts) {
@@ -1774,38 +1799,28 @@ fn first_phrases(trainer: &mut Trainer, now_ms: i64) -> Vec<Phrase> {
     vec![first, second]
 }
 
-/// "7 of 8 right first time, 0.9 s a note" (waiting); "8 of 8 on time" (paced).
-fn summary(attempts: &[Attempt]) -> String {
-    let right = attempts.iter().filter(|a| a.correct).count();
-    let paced = attempts.iter().any(|a| a.paced);
-    if paced {
-        return format!("{right} of {} on time", attempts.len());
-    }
-    median(attempts.iter().filter_map(|a| a.ms).collect())
-        .map(|ms| ms / 1000.0)
-        .map_or_else(
-            || format!("{right} of {} right first time", attempts.len()),
-            |s| format!("{right} of {} right first time, {s:.1} s a note", attempts.len()),
-        )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_lesson_says_where_the_hand_stays() {
-        let about = |name: &str| LESSONS.iter().find(|l| l.name == name).unwrap().hand_position();
-        let right_c = about("Right hand, C position");
-        assert!(right_c.contains("thumb on C4, little finger on G4"), "{right_c}");
-        let left_c = about("Left hand, C position");
-        assert!(left_c.contains("thumb on G3, little finger on C3"), "{left_c}");
-        let left_f = about("Left hand, F position");
-        assert!(left_f.contains("thumb on C4, little finger on F3"), "{left_f}");
-        assert!(about("Right hand, the treble staff").contains("no fingering"));
-        // Every lesson with a position: its five keys are in the lesson.
-        for l in LESSONS.iter().filter(|l| l.thumb.is_some()) {
-            assert!(l.hand_position().contains("five-finger"), "{}", l.name);
+        let about = |name: &str| {
+            let l = LESSONS.iter().find(|l| l.name == name).unwrap();
+            l.position().map(|(thumb, little)| (thumb.name(), little.name()))
+        };
+        let names = |a: &str, b: &str| Some((a.to_owned(), b.to_owned()));
+        assert_eq!(about("Right hand, C position"), names("C4", "G4"));
+        assert_eq!(about("Left hand, C position"), names("G3", "C3"));
+        assert_eq!(about("Left hand, F position"), names("C4", "F3"));
+        assert_eq!(about("Right hand, the treble staff"), None);
+        // Every lesson with a position: the thumb's and little finger's notes are in it.
+        for l in &LESSONS {
+            if let Some(ends) = l.position() {
+                for it in <[Item; 2]>::from(ends) {
+                    assert!(l.notes.iter().any(|n| n.0 == it.diatonic), "{}", l.name);
+                }
+            }
         }
     }
 
@@ -1914,9 +1929,18 @@ mod tests {
             .collect();
         let report = Trainer::new(&history, 0, 1).report(1_000);
         assert_eq!(report.level, 0);
-        assert_eq!(report.steps[0].adds, "C4, D4, E4 in steps");
-        assert_eq!(report.steps[1].adds, "F4");
-        assert_eq!(report.steps[3].adds, "skips (3rds)");
+        let names = |a: &Adds| match a {
+            Adds::Start { notes, moves } => (notes.iter().map(|i| i.name()).collect::<Vec<_>>(), *moves),
+            Adds::Notes(notes) => (notes.iter().map(|i| i.name()).collect(), 0),
+            Adds::Moves(m) => (Vec::new(), *m),
+            Adds::Beat => (Vec::new(), 0),
+        };
+        assert_eq!(
+            names(&report.steps[0].adds),
+            (vec!["C4".into(), "D4".into(), "E4".into()], 1)
+        );
+        assert_eq!(names(&report.steps[1].adds), (vec!["F4".into()], 0));
+        assert_eq!(report.steps[3].adds, Adds::Moves(2));
         assert_eq!(report.steps[0].reached_ms, None);
         // The step's notes after a step, then C4 as a line's first note (not what F4 waits for).
         let names: Vec<(&str, Layer, bool)> = report
@@ -2215,13 +2239,9 @@ mod tests {
         assert!(recorded[0].ms.is_none());
         assert!(recorded[1..].iter().all(|a| a.ms.is_some()));
         assert!(recorded[0].wrong_key.is_some() && recorded[1].wrong_key.is_none());
-        assert!(
-            session
-                .message
-                .as_deref()
-                .unwrap()
-                .starts_with("7 of 8 right first time")
-        );
+        let m = session.message.unwrap();
+        assert_eq!((m.right, m.notes, m.paced), (7, 8, false));
+        assert!(m.median_secs.is_some());
         assert_eq!(session.trainer.total_notes, 32);
     }
 
@@ -2293,28 +2313,19 @@ mod tests {
         assert_eq!(t.beat().unwrap().clean, 0);
         // 6 of 8 on time is not clean; two such lines in a row slow the click down a step.
         assert_eq!(t.record(&beat_line(lesson, 101, 6)), None);
-        assert_eq!(
-            t.record(&beat_line(lesson, 102, 6)).as_deref(),
-            Some("Slower: 40 a minute")
-        );
+        assert_eq!(t.record(&beat_line(lesson, 102, 6)), Some(News::Slower(40)));
         // Two clean lines (7 of 8) in a row speed it up a step, until the goal is played clean.
         assert_eq!(t.record(&beat_line(lesson, 103, 7)), None);
-        assert_eq!(
-            t.record(&beat_line(lesson, 104, 8)).as_deref(),
-            Some("Faster: 42 a minute")
-        );
+        assert_eq!(t.record(&beat_line(lesson, 104, 8)), Some(News::Faster(42)));
         let mut phrase = 105;
         for bpm in [44, 46] {
             assert_eq!(t.record(&beat_line(lesson, phrase, 8)), None);
-            assert_eq!(
-                t.record(&beat_line(lesson, phrase + 1, 8)),
-                Some(format!("Faster: {bpm} a minute"))
-            );
+            assert_eq!(t.record(&beat_line(lesson, phrase + 1, 8)), Some(News::Faster(bpm)));
             phrase += 2;
         }
         assert_eq!(t.record(&beat_line(lesson, phrase, 8)), None);
         let news = t.record(&beat_line(lesson, phrase + 1, 8));
-        assert_eq!(news, Some(format!("New: {}", LESSONS[1].name)));
+        assert_eq!(news, Some(News::Lesson(1)));
         assert_eq!((t.unlock().lesson, t.beat()), (1, None));
     }
 

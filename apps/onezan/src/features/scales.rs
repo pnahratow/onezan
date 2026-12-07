@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use super::practice::{self, Practice, Stage};
 use super::{Cx, Feature, Press, View};
 use crate::fit::Fit;
+use crate::i18n::tr;
+use crate::names;
 use crate::progress::Practice as History;
 use onezan_music::fingering::{Exercise, Hands, Preview, Scale};
 use onezan_music::song::{self, Run, Song};
@@ -93,12 +95,12 @@ impl Feature for Scales {
         "scales"
     }
 
-    fn name(&self) -> &'static str {
-        "Learn scales"
+    fn name(&self) -> String {
+        tr!("scales-name")
     }
 
-    fn hint(&self) -> &'static str {
-        "The chosen scale with its fingering: hands, octaves, a tempo ladder, a score at the end"
+    fn hint(&self) -> String {
+        tr!("scales-hint")
     }
 
     fn load(&mut self, saved: Option<&serde_json::Value>, old: &crate::settings::Settings) {
@@ -172,8 +174,12 @@ impl Feature for Scales {
     }
 
     fn controls(&mut self, ui: &mut egui::Ui, cx: &mut Cx<'_>) {
-        crate::widgets::toggle(ui, &mut self.window, format!("Scale: {}", self.preview.name()))
-            .on_hover_text("Choose the scale, in a window of its own, with how much each was practised");
+        let shown = match self.preview {
+            Preview::Scale(s) => names::scale(s),
+            Preview::Off => tr!("scales-none"),
+        };
+        crate::widgets::toggle(ui, &mut self.window, tr!("scales-button", scale = shown))
+            .on_hover_text(tr!("scales-button-hint"));
         if self.preview == Preview::Off {
             return;
         }
@@ -188,7 +194,7 @@ impl Feature for Scales {
 
     fn draw(&self, painter: &egui::Painter, area: egui::Rect, spans: &[(u8, f32, f32)], cx: &Cx<'_>) {
         let Preview::Scale(s) = self.preview else {
-            practice::nothing(painter, area, "Choose a scale: the Scale button above");
+            practice::nothing(painter, area, &tr!("scales-choose"));
             return;
         };
         let stage = Stage {
@@ -196,7 +202,7 @@ impl Feature for Scales {
             view: self.view,
             sig: s.key_signature(),
             bottom: 0.0,
-            start: format!("Space or a {} chord", s.tonic_chord_name()),
+            start: tr!("scales-start", chord = names::tonic_chord(s)),
             idle: false,
             live: None,
         };
@@ -300,7 +306,7 @@ impl Scales {
             per_beat: exercise.per_beat,
         };
         let next = onezan_music::ladder::after(&e, speed);
-        run.verdict = Some(onezan_music::ladder::verdict(clean, speed, next));
+        run.verdict = Some(verdict(clean, speed, next));
         if let Some(r) = cx.recorder {
             r.record_run(crate::progress::RunRecord {
                 scale: scale.name(),
@@ -347,7 +353,7 @@ impl Scales {
         let close = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("scales"), builder, |ui, _| {
             egui::CentralPanel::default().show(ui, |ui| {
                 crate::widgets::row(ui, |ui| {
-                    ui.label("Order");
+                    ui.label(tr!("scales-order"));
                     for o in ScaleOrder::ALL {
                         if ui.add(egui::Button::new(o.name()).selected(*order == o)).clicked() {
                             *order = o;
@@ -357,13 +363,13 @@ impl Scales {
                 ui.add_space(4.0);
                 crate::widgets::row(ui, |ui| {
                     if ui
-                        .add_enabled(*preview != Preview::Off, egui::Button::new("No scale"))
+                        .add_enabled(*preview != Preview::Off, egui::Button::new(tr!("scales-no-scale")))
                         .clicked()
                     {
                         *preview = Preview::Off;
                     }
                     if !kept {
-                        ui.label(RichText::new("Practice history is off (see the log)").weak());
+                        ui.label(RichText::new(tr!("history-off")).weak());
                     }
                 });
                 ui.separator();
@@ -393,34 +399,27 @@ enum ScaleOrder {
 impl ScaleOrder {
     const ALL: [Self; 2] = [Self::Learning, Self::Name];
 
-    const fn name(self) -> &'static str {
+    fn name(self) -> String {
         match self {
-            Self::Learning => "Learning order",
-            Self::Name => "Name",
+            Self::Learning => tr!("scales-order-learning"),
+            Self::Name => tr!("scales-order-name"),
         }
     }
 }
 /// The scale exercise's choices: which hands (and how), and how many octaves.
 fn exercise_controls(ui: &mut egui::Ui, exercise: &mut Exercise) {
     egui::ComboBox::from_id_salt("exercise hands")
-        .selected_text(exercise.hands.name())
+        .selected_text(names::hands(exercise.hands))
         .show_ui(ui, |ui| {
             for h in Hands::ALL {
-                ui.selectable_value(&mut exercise.hands, h, h.name());
+                ui.selectable_value(&mut exercise.hands, h, names::hands(h));
             }
         })
         .response
-        .on_hover_text(
-            "How the scale is played: hands together (an octave apart), one hand alone, or in contrary \
-             motion (both thumbs on the key-note, the hands moving apart and back)",
-        );
+        .on_hover_text(tr!("scales-hands-hint"));
     let n = exercise.octaves();
     egui::ComboBox::from_id_salt("exercise octaves")
-        .selected_text(if n == 1 {
-            "1 octave".to_owned()
-        } else {
-            format!("{n} octaves")
-        })
+        .selected_text(tr!("scales-octaves", n = n))
         .show_ui(ui, |ui| {
             let max = if exercise.hands == Hands::Contrary {
                 2
@@ -428,24 +427,13 @@ fn exercise_controls(ui: &mut egui::Ui, exercise: &mut Exercise) {
                 Exercise::MAX_OCTAVES
             };
             for o in 1..=max {
-                let text = if o == 1 {
-                    "1 octave".to_owned()
-                } else {
-                    format!("{o} octaves")
-                };
-                ui.selectable_value(&mut exercise.octaves, o, text);
+                ui.selectable_value(&mut exercise.octaves, o, tr!("scales-octaves", n = o));
             }
         })
         .response
-        .on_hover_text("How far the scale goes up and back down (contrary motion: at most 2)");
+        .on_hover_text(tr!("scales-octaves-hint"));
     exercise.octaves = exercise.octaves();
-    let per_beat_text = |n: u8| {
-        if n == 1 {
-            "1 a click".to_owned()
-        } else {
-            format!("{n} a click")
-        }
-    };
+    let per_beat_text = |n: u8| tr!("scales-per-beat", n = n);
     egui::ComboBox::from_id_salt("exercise per beat")
         .selected_text(per_beat_text(exercise.per_beat))
         .show_ui(ui, |ui| {
@@ -454,10 +442,7 @@ fn exercise_controls(ui: &mut egui::Ui, exercise: &mut Exercise) {
             }
         })
         .response
-        .on_hover_text(
-            "Notes to each click of the metronome. The tempo ladder goes to 2 and then 4 past the \
-             fastest click (208), at half the click tempo, so the scale keeps getting faster",
-        );
+        .on_hover_text(tr!("scales-per-beat-hint"));
 }
 
 /// The scales in `order`, starred ones first, as a table: star, name, time spent, last
@@ -471,6 +456,7 @@ fn scale_list(
     favorites: &mut Vec<String>,
 ) {
     let (practice, clean, exercise) = history;
+    // Each scale with its id (the history's and the favorites' key) and its practice.
     let mut scales: Vec<(Scale, String, History)> = Scale::all()
         .map(|s| {
             let name = s.name();
@@ -480,7 +466,7 @@ fn scale_list(
         .collect();
     match order {
         ScaleOrder::Learning => {}
-        ScaleOrder::Name => scales.sort_by(|a, b| a.1.cmp(&b.1)),
+        ScaleOrder::Name => scales.sort_by_cached_key(|a| names::scale(a.0)),
     }
     let (starred, rest): (Vec<_>, Vec<_>) = scales.into_iter().partition(|(_, name, _)| favorites.contains(name));
     let grouped = !starred.is_empty();
@@ -496,23 +482,22 @@ fn scale_list(
             .spacing([18.0, 6.0])
             .show(ui, |ui| {
                 ui.label("");
-                ui.label(RichText::new("Key").strong());
-                ui.label(RichText::new("Scale").strong());
-                ui.label(RichText::new("Time spent").strong());
-                ui.label(RichText::new("Last played").strong());
-                ui.label(RichText::new("Clean at").strong()).on_hover_text(format!(
-                    "The fastest metronome tempo the scale was played clean at ({}, {}), playing \
-                     along with the metronome: every note on time, the timing within ±{:.0} ms",
-                    exercise.hands.name(),
-                    if exercise.octaves() == 1 {
-                        "1 octave".to_owned()
-                    } else {
-                        format!("{} octaves", exercise.octaves())
-                    },
-                    onezan_music::ladder::CLEAN_SPREAD_MS
-                ));
+                ui.label(RichText::new(tr!("scales-col-key")).strong());
+                ui.label(RichText::new(tr!("scales-col-scale")).strong());
+                ui.label(RichText::new(tr!("scales-col-time")).strong());
+                ui.label(RichText::new(tr!("scales-col-last")).strong());
+                ui.label(RichText::new(tr!("scales-col-clean")).strong())
+                    .on_hover_text(tr!(
+                        "scales-col-clean-hint",
+                        hands = names::hands(exercise.hands),
+                        octaves = tr!("scales-octaves", n = exercise.octaves()),
+                        ms = format!("{:.0}", onezan_music::ladder::CLEAN_SPREAD_MS)
+                    ));
                 ui.end_row();
-                for (title, list, is_fav) in [("Favorites", starred, true), ("All scales", rest, false)] {
+                for (title, list, is_fav) in [
+                    (tr!("scales-favorites"), starred, true),
+                    (tr!("scales-all"), rest, false),
+                ] {
                     if list.is_empty() {
                         continue;
                     }
@@ -529,7 +514,7 @@ fn scale_list(
                         crate::staff::key_signature(ui, scale.key_signature())
                             .on_hover_text(signature_name(scale.key_signature()));
                         let selected = *preview == Preview::Scale(scale);
-                        if ui.selectable_label(selected, &name).clicked() {
+                        if ui.selectable_label(selected, names::scale(scale)).clicked() {
                             *preview = Preview::Scale(scale);
                         }
                         ui.label(spent(p.time));
@@ -540,7 +525,7 @@ fn scale_list(
                         );
                         ui.label(clean.get(&name).map_or_else(
                             || "–".to_owned(),
-                            |&(bpm, per_beat)| onezan_music::ladder::Speed { bpm, per_beat }.short(),
+                            |&(bpm, per_beat)| speed_short(onezan_music::ladder::Speed { bpm, per_beat }),
                         ));
                         ui.end_row();
                     }
@@ -555,11 +540,10 @@ fn scale_list(
 /// "No sharps or flats", "1 sharp", "3 flats".
 fn signature_name(sig: i8) -> String {
     let n = sig.unsigned_abs();
-    let kind = if sig > 0 { "sharp" } else { "flat" };
-    match n {
-        0 => "No sharps or flats".to_owned(),
-        1 => format!("1 {kind}"),
-        _ => format!("{n} {kind}s"),
+    match sig {
+        0 => tr!("signature-none"),
+        1.. => tr!("signature-sharps", n = n),
+        _ => tr!("signature-flats", n = n),
     }
 }
 
@@ -568,9 +552,9 @@ fn spent(d: Duration) -> String {
     let s = d.as_secs();
     match s {
         0 => "–".to_owned(),
-        1..60 => format!("{s} s"),
-        60..3600 => format!("{} min", s / 60),
-        _ => format!("{} h {:02} min", s / 3600, s % 3600 / 60),
+        1..60 => tr!("spent-secs", s = s),
+        60..3600 => tr!("spent-mins", min = s / 60),
+        _ => tr!("spent-hours", h = s / 3600, min = format!("{:02}", s % 3600 / 60)),
     }
 }
 
@@ -578,11 +562,42 @@ fn spent(d: Duration) -> String {
 fn ago(ms: i64) -> String {
     let min = ms / 60_000;
     match min {
-        ..1 => "just now".to_owned(),
-        1..60 => format!("{min} min ago"),
-        60..1440 => format!("{} h ago", min / 60),
-        1440..2880 => "yesterday".to_owned(),
-        _ => format!("{} days ago", min / 1440),
+        ..1 => tr!("ago-now"),
+        1..60 => tr!("ago-mins", min = min),
+        60..1440 => tr!("ago-hours", h = min / 60),
+        1440..2880 => tr!("ago-yesterday"),
+        _ => tr!("ago-days", days = min / 1440),
+    }
+}
+
+/// A tempo of the ladder, short: "88", or "112 ×2" for two notes a click.
+fn speed_short(s: onezan_music::ladder::Speed) -> String {
+    match s.per_beat {
+        0 | 1 => s.bpm.to_string(),
+        n => format!("{} ×{n}", s.bpm),
+    }
+}
+
+/// A tempo of the ladder, in words: "88", or "112, two notes a click".
+fn speed_long(s: onezan_music::ladder::Speed) -> String {
+    match s.per_beat {
+        0 | 1 => s.bpm.to_string(),
+        n => tr!("speed-per-beat", bpm = s.bpm, n = n),
+    }
+}
+
+/// What the end of a run says about the ladder: clean or not, and the speed of the next run.
+fn verdict(clean: bool, s: onezan_music::ladder::Speed, next: onezan_music::ladder::Speed) -> String {
+    let (now, then) = (speed_long(s), speed_long(next));
+    match (clean, next.notes_per_minute().cmp(&s.notes_per_minute())) {
+        (true, std::cmp::Ordering::Greater) => tr!("verdict-next", now = now, next = then),
+        (true, _) => tr!("verdict-top", now = now),
+        (false, std::cmp::Ordering::Less) => tr!("verdict-down", next = then),
+        (false, _) => tr!(
+            "verdict-again",
+            now = now,
+            ms = format!("{:.0}", onezan_music::ladder::CLEAN_SPREAD_MS)
+        ),
     }
 }
 
@@ -601,5 +616,24 @@ mod tests {
         assert_eq!(ago(3 * 3_600_000), "3 h ago");
         assert_eq!(ago(30 * 3_600_000), "yesterday");
         assert_eq!(ago(3 * 86_400_000), "3 days ago");
+    }
+
+    #[test]
+    fn the_ladder_says_what_comes_next() {
+        use onezan_music::ladder::Speed;
+        let at = |bpm, per_beat| Speed { bpm, per_beat };
+        assert_eq!(verdict(true, at(88, 1), at(92, 1)), "Clean at 88: next 92");
+        assert_eq!(
+            verdict(true, at(208, 1), at(108, 2)),
+            "Clean at 208: next 108, two notes a click"
+        );
+        assert_eq!(verdict(false, at(92, 1), at(88, 1)), "Many notes missed: down to 88");
+        assert!(verdict(false, at(88, 1), at(88, 1)).ends_with("again at 88"));
+        assert!(verdict(true, at(160, 4), at(160, 4)).contains("top of the ladder"));
+        assert_eq!(speed_short(at(112, 2)), "112 ×2");
+        crate::i18n::set(crate::i18n::Lang::German);
+        assert_eq!(verdict(true, at(88, 1), at(92, 1)), "Sauber bei 88: als Nächstes 92");
+        assert_eq!(signature_name(-3), "3 b");
+        assert_eq!(signature_name(1), "1 Kreuz");
     }
 }

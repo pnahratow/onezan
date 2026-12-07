@@ -44,7 +44,7 @@ impl Profiles {
             current: MAIN.to_owned(),
             list: vec![Profile {
                 id: MAIN.to_owned(),
-                name: login_name().unwrap_or_else(|| "Player 1".to_owned()),
+                name: login_name().unwrap_or_else(|| crate::i18n::tr!("profiles-player", n = 1)),
             }],
         }
     }
@@ -131,7 +131,8 @@ impl Profiles {
             .map(|n| n.to_string())
             .find(|id| !taken(id))
             .unwrap_or_default();
-        let name = clean_name(name).unwrap_or_else(|| format!("Player {}", self.list.len().saturating_add(1)));
+        let name = clean_name(name)
+            .unwrap_or_else(|| crate::i18n::tr!("profiles-player", n = self.list.len().saturating_add(1)));
         self.list.push(Profile { id: id.clone(), name });
         id
     }

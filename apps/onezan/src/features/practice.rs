@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use egui::{Color32, RichText};
 
 use super::{Cx, Press, View, note_off, note_on};
+use crate::i18n::tr;
 use crate::waterfall;
 use onezan_music::song::{self, Run, Song};
 
@@ -153,8 +154,8 @@ impl Practice {
     pub fn switches(&mut self, ui: &mut egui::Ui, cx: &mut Cx<'_>) {
         let mut wait = self.wait;
         if ui
-            .checkbox(&mut wait, "Wait for me")
-            .on_hover_text("The notes stop at the keys until you play them, with no metronome")
+            .checkbox(&mut wait, tr!("practice-wait"))
+            .on_hover_text(tr!("practice-wait-hint"))
             .changed()
         {
             self.wait = wait;
@@ -162,11 +163,8 @@ impl Practice {
         }
         let mut play = self.play;
         if ui
-            .checkbox(&mut play, "Play the notes")
-            .on_hover_text(
-                "While it runs (Start or Space), the app plays the notes through the instrument, to listen \
-                 along",
-            )
+            .checkbox(&mut play, tr!("practice-play"))
+            .on_hover_text(tr!("practice-play-hint"))
             .changed()
         {
             self.play = play;
@@ -180,7 +178,7 @@ impl Practice {
     pub fn score(&self) -> Option<RichText> {
         let r = self.run.as_ref()?;
         let (hit, all) = r.score();
-        Some(RichText::new(format!("{hit} / {all}   streak {}", r.streak)).monospace())
+        Some(RichText::new(tr!("practice-score", hit = hit, all = all, streak = r.streak)).monospace())
     }
 }
 
@@ -242,15 +240,15 @@ pub fn draw(
     match run {
         None => big(
             if stage.idle {
-                format!("Stopped: a line went by unplayed. {start}: start again, with the metronome")
+                tr!("practice-stopped-idle", start = start)
             } else if practice.wait && staff {
-                format!("{start}: start. The music waits for each note until you play it.")
+                tr!("practice-start-wait-staff", start = start)
             } else if practice.wait {
-                format!("{start}: start. The notes wait at the keys until you play them.")
+                tr!("practice-start-wait", start = start)
             } else if practice.silent {
-                format!("{start}: start. The metronome keeps the time, unheard.")
+                tr!("practice-start-silent", start = start)
             } else {
-                format!("{start}: start, with the metronome")
+                tr!("practice-start", start = start)
             },
             20.0,
         ),
@@ -387,8 +385,12 @@ fn results_card(painter: &egui::Painter, area: egui::Rect, run: &Run, again: &st
         y += 38.0;
     }
     let (played, notes) = (e.played, e.notes);
-    let how = if run.wait { "played" } else { "on time" };
-    centre(y, format!("{played} of {notes} notes {how}"), 18.0, pal.ink);
+    let line = if run.wait {
+        tr!("practice-played", played = played, notes = notes)
+    } else {
+        tr!("practice-on-time", played = played, notes = notes)
+    };
+    centre(y, line, 18.0, pal.ink);
     y += 24.0;
     if let Some(v) = run.verdict.as_deref().filter(|v| !v.is_empty()) {
         centre(y, v.to_owned(), 15.0, pal.weak);
@@ -405,7 +407,7 @@ fn results_card(painter: &egui::Painter, area: egui::Rect, run: &Run, again: &st
     y += 10.0;
     centre(
         y,
-        format!("best streak {}  ·  {again}: again", run.best_streak),
+        tr!("practice-best-streak", streak = run.best_streak, again = again),
         14.0,
         pal.weak,
     );
@@ -420,7 +422,7 @@ fn gauge_row(painter: &egui::Painter, g: &song::Gauge, y: f32, (left, right): (f
     painter.text(
         egui::pos2(left, y),
         egui::Align2::LEFT_CENTER,
-        g.label,
+        gauge_label(g.measure),
         egui::FontId::proportional(14.0),
         pal.ink,
     );
@@ -459,8 +461,31 @@ fn gauge_row(painter: &egui::Painter, g: &song::Gauge, y: f32, (left, right): (f
     painter.text(
         egui::pos2(right, y),
         egui::Align2::RIGHT_CENTER,
-        &g.text,
+        gauge_text(g),
         egui::FontId::proportional(14.0),
         colour,
     );
+}
+
+/// What a gauge measures: "Timing evenness".
+fn gauge_label(m: song::Measure) -> String {
+    match m {
+        song::Measure::Timing => tr!("gauge-timing"),
+        song::Measure::Lean => tr!("gauge-lean"),
+        song::Measure::Loudness => tr!("gauge-loudness"),
+        song::Measure::HandsApart => tr!("gauge-hands"),
+    }
+}
+
+/// A gauge's value: "±12 ms", "18 ms early", "on the beat".
+fn gauge_text(g: &song::Gauge) -> String {
+    let v = format!("{:.0}", g.value.abs());
+    match g.measure {
+        song::Measure::Timing => tr!("gauge-timing-value", ms = v),
+        song::Measure::Lean if g.value.abs() < song::LEAN_MS => tr!("gauge-lean-on-beat"),
+        song::Measure::Lean if g.value > 0.0 => tr!("gauge-lean-late", ms = v),
+        song::Measure::Lean => tr!("gauge-lean-early", ms = v),
+        song::Measure::Loudness => tr!("gauge-loudness-value", v = v),
+        song::Measure::HandsApart => tr!("gauge-hands-value", ms = v),
+    }
 }

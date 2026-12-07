@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use super::practice::{self, Practice, Stage};
 use super::{Cx, Feature, Press, View};
 use crate::fit::Fit;
-use onezan_music::reading::{Beat, LessonDone, Session};
+use crate::i18n::{dec, tr};
+use crate::names;
+use onezan_music::reading::{Beat, Lesson, LessonDone, News, Session, Summary};
 use onezan_music::song::Run;
 
 /// The strip below the staff: the lesson and its notes, in points.
@@ -41,7 +43,7 @@ pub struct SightReading {
     /// The line being read last frame (its lesson, and whether a review) and the last step
     /// on, to see them change; the banner saying so, while it shows.
     seen: Option<(&'static str, bool)>,
-    seen_news: Option<String>,
+    seen_news: Option<News>,
     banner: Option<Banner>,
 }
 
@@ -104,13 +106,12 @@ impl Feature for SightReading {
         "reading"
     }
 
-    fn name(&self) -> &'static str {
-        "Learn sight reading"
+    fn name(&self) -> String {
+        tr!("reading-name")
     }
 
-    fn hint(&self) -> &'static str {
-        "Read music from the staff: onezan picks what to read next and brings in new notes as the ones so \
-         far become secure"
+    fn hint(&self) -> String {
+        tr!("reading-hint")
     }
 
     fn load(&mut self, saved: Option<&serde_json::Value>, old: &crate::settings::Settings) {
@@ -195,8 +196,8 @@ impl Feature for SightReading {
     }
 
     fn controls(&mut self, ui: &mut egui::Ui, _cx: &mut Cx<'_>) {
-        crate::widgets::toggle(ui, &mut self.window, "Progress")
-            .on_hover_text("Where you are, what comes next and why, and the days read");
+        crate::widgets::toggle(ui, &mut self.window, tr!("reading-progress"))
+            .on_hover_text(tr!("reading-progress-hint"));
     }
 
     fn draw(&self, painter: &egui::Painter, area: egui::Rect, spans: &[(u8, f32, f32)], cx: &Cx<'_>) {
@@ -206,10 +207,10 @@ impl Feature for SightReading {
             .run
             .as_ref()
             .map_or_else(|| Cow::Owned(session.song()), |r| Cow::Borrowed(&r.song));
-        let live = match (&session.news, &session.message) {
+        let live = match (session.news.map(news), session.message.map(summary)) {
             (Some(n), Some(m)) => format!("{n}   ·   {m}"),
-            (Some(t), None) | (None, Some(t)) => t.clone(),
-            (None, None) => "Play the notes as you read them".to_owned(),
+            (Some(t), None) | (None, Some(t)) => t,
+            (None, None) => tr!("reading-start"),
         };
         let stage = Stage {
             // The phrase's key.
@@ -217,7 +218,7 @@ impl Feature for SightReading {
             song,
             view: View::Staff,
             bottom: READING_STRIP,
-            start: "Space".to_owned(),
+            start: tr!("key-space"),
             idle: session.idle,
             // A banner, while it shows, takes the place of the line above the music.
             live: (self.banner.is_none() || self.practice.run.is_none()).then_some(live),
@@ -286,23 +287,23 @@ impl SightReading {
         if was != Some(line) {
             if review {
                 self.banner = Some(Banner {
-                    text: format!("Review: {}", lesson.name),
+                    text: tr!("reading-review", lesson = names::lesson(lesson)),
                     kind: Change::Review,
                     since: now,
                 });
             } else if was.is_some_and(|(_, r)| r) {
                 self.banner = Some(Banner {
-                    text: format!("Back to {}", lesson.name),
+                    text: tr!("reading-back", lesson = names::lesson(lesson)),
                     kind: Change::Back,
                     since: now,
                 });
             }
         }
         if session.news != self.seen_news {
-            self.seen_news.clone_from(&session.news);
-            if let Some(news) = &session.news {
+            self.seen_news = session.news;
+            if let Some(n) = session.news {
                 self.banner = Some(Banner {
-                    text: news.clone(),
+                    text: news(n),
                     kind: Change::Step,
                     since: now,
                 });
@@ -350,7 +351,7 @@ impl SightReading {
         let close = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("reading"), builder, |ui, _| {
             egui::CentralPanel::default().show(ui, |ui| {
                 if !kept {
-                    ui.label(RichText::new("Practice history is off (see the log): nothing is kept").weak());
+                    ui.label(RichText::new(tr!("history-off")).weak());
                 }
                 fit.show(ui, |ui| {
                     if let Some(r) = &report {
@@ -396,9 +397,9 @@ fn celebrate(painter: &egui::Painter, area: egui::Rect, done: LessonDone, t: f64
             colour.gamma_multiply(fade),
         );
     };
-    line(-34.0, "Lesson done!", 32.0, pal.good);
-    line(10.0, done.done.name, 18.0, pal.ink);
-    line(40.0, "Every note secure", 14.0, pal.weak);
+    line(-34.0, &tr!("reading-lesson-done"), 32.0, pal.good);
+    line(10.0, &names::lesson(done.done), 18.0, pal.ink);
+    line(40.0, &tr!("reading-every-note-secure"), 14.0, pal.weak);
     // Confetti: pieces falling from above the music, drifting and turning, through the whole
     // celebration.
     let colours = [pal.good, pal.cursor, pal.star, pal.fair, pal.bad];
@@ -446,7 +447,7 @@ fn next_lesson(painter: &egui::Painter, area: egui::Rect, done: LessonDone) {
     painter.rect_filled(area, 0.0, pal.paper.gamma_multiply(0.6));
     let width = (area.width() - 32.0).min(460.0);
     let about = painter.layout(
-        done.next.hand_position(),
+        hand_position(done.next),
         egui::FontId::proportional(14.0),
         pal.weak,
         width - 48.0,
@@ -470,8 +471,8 @@ fn next_lesson(painter: &egui::Painter, area: egui::Rect, done: LessonDone) {
             colour,
         );
     };
-    centre(top, "Next lesson", 14.0, pal.weak);
-    centre(top + 22.0, done.next.name, 24.0, pal.ink);
+    centre(top, &tr!("reading-next-lesson"), 14.0, pal.weak);
+    centre(top + 22.0, &names::lesson(done.next), 24.0, pal.ink);
     let about_top = top + 62.0;
     painter.galley(
         egui::pos2(card.center().x - about.size().x / 2.0, about_top),
@@ -480,7 +481,7 @@ fn next_lesson(painter: &egui::Painter, area: egui::Rect, done: LessonDone) {
     );
     centre(
         about_top + about.size().y + 18.0,
-        "Space or a key to start",
+        &tr!("reading-key-to-start"),
         15.0,
         pal.cursor,
     );
@@ -518,7 +519,7 @@ fn review_lines(
         );
         // The name on a tab over the band's top left, clear of the notes and the cursor.
         let name = painter.layout_no_wrap(
-            format!("Review · {}", lesson.name),
+            tr!("reading-review-tab", lesson = names::lesson(lesson)),
             egui::FontId::proportional(13.0),
             pal.paper,
         );
@@ -572,13 +573,7 @@ fn on_the_beat(painter: &egui::Painter, area: egui::Rect, beat: Beat) {
     painter.rect_filled(area, 0.0, pal.paper.gamma_multiply(0.6));
     let width = (area.width() - 32.0).min(460.0);
     let about = painter.layout(
-        format!(
-            "The same notes, now with the click at {} a minute, slower than you read them waiting. \
-             Keep going: a wrong note is fine, stopping is not. Two good lines in a row \
-             (7 of 8 on time) and the click gets faster; clean at {}, the lesson is done.",
-            beat.bpm(),
-            beat.goal_bpm()
-        ),
+        tr!("reading-beat-about", bpm = beat.bpm(), goal = beat.goal_bpm()),
         egui::FontId::proportional(14.0),
         pal.weak,
         width - 48.0,
@@ -602,8 +597,8 @@ fn on_the_beat(painter: &egui::Painter, area: egui::Rect, beat: Beat) {
             colour,
         );
     };
-    centre(top, "Every note secure", 14.0, pal.good);
-    centre(top + 22.0, "Now on the beat", 24.0, pal.ink);
+    centre(top, &tr!("reading-every-note-secure"), 14.0, pal.good);
+    centre(top + 22.0, &tr!("reading-now-on-beat"), 24.0, pal.ink);
     let about_top = top + 62.0;
     painter.galley(
         egui::pos2(card.center().x - about.size().x / 2.0, about_top),
@@ -612,7 +607,7 @@ fn on_the_beat(painter: &egui::Painter, area: egui::Rect, beat: Beat) {
     );
     centre(
         about_top + about.size().y + 18.0,
-        "Space or a key to start (four clicks count in)",
+        &tr!("reading-key-to-start-count-in"),
         15.0,
         pal.cursor,
     );
@@ -634,9 +629,9 @@ fn lesson_note(
     let at = egui::pos2(area.left() + 16.0, area.top() + practice::STAFF_STRIP + 4.0);
     // A review is a tag, filled, so it stands out from the lesson's plain name.
     let (name, colour) = if review {
-        (format!("Review: {}", lesson.name), pal.paper)
+        (tr!("reading-review", lesson = names::lesson(lesson)), pal.paper)
     } else {
-        (lesson.name.to_owned(), pal.ink)
+        (names::lesson(lesson), pal.ink)
     };
     let title = painter.layout(name, egui::FontId::proportional(14.0), colour, width);
     let pad = if review { egui::vec2(8.0, 3.0) } else { egui::Vec2::ZERO };
@@ -647,22 +642,21 @@ fn lesson_note(
     }
     let below = inside.y + title.size().y + pad.y + 4.0;
     painter.galley(inside, title, colour);
-    let about = painter.layout(
-        lesson.hand_position(),
-        egui::FontId::proportional(13.0),
-        pal.weak,
-        width,
-    );
+    let about = painter.layout(hand_position(lesson), egui::FontId::proportional(13.0), pal.weak, width);
     let after = below + about.size().y + 4.0;
     painter.galley(egui::pos2(at.x, below), about, pal.weak);
     let below = after;
     if let Some(b) = beat {
         let streak = if b.missed > 0 {
-            format!("{} missed", b.missed)
+            tr!("reading-beat-missed", n = b.missed)
         } else {
-            format!("{} of {} good in a row", b.clean, onezan_music::reading::BEAT_STREAK)
+            tr!(
+                "reading-beat-streak",
+                clean = b.clean,
+                streak = onezan_music::reading::BEAT_STREAK
+            )
         };
-        let text = format!("On the beat: {} a minute, to {}   ·   {streak}", b.bpm(), b.goal_bpm());
+        let text = tr!("reading-beat-line", bpm = b.bpm(), goal = b.goal_bpm(), streak = streak);
         let line = painter.layout(text, egui::FontId::proportional(13.0), pal.cursor, width);
         painter.galley(egui::pos2(at.x, below), line, pal.cursor);
     }
@@ -683,7 +677,7 @@ fn reading_strip(painter: &egui::Painter, strip: egui::Rect, session: &onezan_mu
     let title = painter.text(
         egui::pos2(left, top),
         egui::Align2::LEFT_TOP,
-        t.lesson().name,
+        names::lesson(t.lesson()),
         egui::FontId::proportional(15.0),
         pal.ink,
     );
@@ -691,7 +685,7 @@ fn reading_strip(painter: &egui::Painter, strip: egui::Rect, session: &onezan_mu
         painter.text(
             egui::pos2(title.right() + 10.0, top + 1.0),
             egui::Align2::LEFT_TOP,
-            format!("each note {}", layer.after()),
+            tr!("reading-each-note", after = names::layer_after(layer)),
             egui::FontId::proportional(13.0),
             weak,
         );
@@ -699,7 +693,7 @@ fn reading_strip(painter: &egui::Painter, strip: egui::Rect, session: &onezan_mu
     painter.text(
         egui::pos2(strip.right() - 16.0, top),
         egui::Align2::RIGHT_TOP,
-        format!("today {} notes   ·   all told {}", t.today_notes, t.total_notes),
+        tr!("reading-counts", today = t.today_notes, total = t.total_notes),
         egui::FontId::proportional(13.0),
         weak,
     );
@@ -707,9 +701,9 @@ fn reading_strip(painter: &egui::Painter, strip: egui::Rect, session: &onezan_mu
     let y = top + 24.0;
     for (item, layer, strength, secure) in items {
         let label = if one_layer.is_some() {
-            item.name()
+            names::item(item)
         } else {
-            format!("{} {}", item.name(), layer.name())
+            format!("{} {}", names::item(item), names::layer(layer))
         };
         let name = painter.layout_no_wrap(label, egui::FontId::proportional(14.0), pal.ink);
         let w = name.size().x.max(26.0);
@@ -723,4 +717,47 @@ fn reading_strip(painter: &egui::Painter, strip: egui::Rect, session: &onezan_mu
         painter.rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(filled, 4.0)), 2.0, fill);
         x += w + 14.0;
     }
+}
+
+/// A step on, or a change of tempo, as the banner and the line above the music say it.
+fn news(n: News) -> String {
+    match n {
+        News::Lesson(l) => tr!("news-lesson", lesson = names::lesson_at(l)),
+        News::Note(it) => tr!("news-note", note = names::item(it)),
+        News::Moves { moves, lesson } => tr!(
+            "news-moves",
+            moves = names::moves(moves),
+            lesson = names::lesson_at(lesson)
+        ),
+        News::Beat(bpm) => tr!("news-beat", bpm = bpm),
+        News::Faster(bpm) => tr!("news-faster", bpm = bpm),
+        News::Slower(bpm) => tr!("news-slower", bpm = bpm),
+    }
+}
+
+/// How a line went: "7 of 8 right first time, 0.9 s a note"; "8 of 8 on time".
+fn summary(m: Summary) -> String {
+    let (right, notes) = (m.right, m.notes);
+    if m.paced {
+        return tr!("summary-paced", right = right, notes = notes);
+    }
+    m.median_secs.map_or_else(
+        || tr!("summary-waiting", right = right, notes = notes),
+        |s| tr!("summary-waiting-time", right = right, notes = notes, secs = dec(s, 1)),
+    )
+}
+
+/// What the hand does in `lesson`: the five-finger position it stays in, or that it moves
+/// with the music and the fingering is the player's.
+fn hand_position(lesson: &Lesson) -> String {
+    lesson.position().map_or_else(
+        || tr!("reading-position-free"),
+        |(thumb, little)| {
+            tr!(
+                "reading-position",
+                thumb = names::item(thumb),
+                little = names::item(little)
+            )
+        },
+    )
 }

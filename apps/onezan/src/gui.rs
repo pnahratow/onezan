@@ -8,7 +8,9 @@
 use crate::embed::{Embedded, PixelRect};
 use crate::features::{Cx, Feature, Practice, Press, View, note_off, note_on};
 use crate::fit::Fit;
+use crate::i18n::{self, Lang, tr};
 use crate::keyboard::{self, KeyLook};
+use crate::names::{self, Naming};
 use crate::profiles::Profiles;
 use crate::progress::Recorder;
 use crate::session::{Options, Remembered, Section, Session, port_name};
@@ -79,7 +81,7 @@ pub fn run(opts: Options) -> Result<()> {
     if let Err(e) = &result {
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
-            .set_title("onezan cannot start")
+            .set_title(tr!("start-failed-title"))
             .set_description(cannot_start(&format!("{e:#}")))
             .set_buttons(rfd::MessageButtons::Ok)
             .show();
@@ -89,13 +91,10 @@ pub fn run(opts: Options) -> Result<()> {
 
 /// The message for a window that cannot be opened because of `reason`.
 fn cannot_start(reason: &str) -> String {
-    let mut text = format!("onezan could not open its window.\n\n{reason}");
+    let mut text = tr!("start-failed", reason = reason);
     if reason.to_lowercase().contains("opengl") {
-        text.push_str(
-            "\n\nonezan draws its window with OpenGL 2.0 or newer, which comes with the graphics \
-             card's driver. Without a proper driver (often so in a virtual machine) there is none. \
-             Installing the driver for the graphics card should help.",
-        );
+        text.push_str("\n\n");
+        text.push_str(&tr!("start-failed-opengl"));
     }
     text
 }
@@ -103,6 +102,8 @@ fn cannot_start(reason: &str) -> String {
 fn open(mut opts: Options) -> Result<()> {
     let profiles = Profiles::open();
     let (store, settings) = Files::open(&profiles.current);
+    let (language, note_names) = language_of(&settings);
+    apply_language(language, note_names);
     opts.profile.clone_from(&profiles.current);
     opts.remembered = Remembered {
         plugin: settings.instrument.clone(),
@@ -348,6 +349,9 @@ struct App {
     piano_volume: f32,
     /// Dark (the default) or light.
     theme: egui::ThemePreference,
+    /// The UI's language and how notes are named, as chosen (`None`: automatic).
+    language: Option<Lang>,
+    note_names: Option<Naming>,
     /// The tips done (see `tips`), kept in the settings.
     tips_done: Vec<String>,
     /// The keyboard's keys held at the last frame, to count the notes played.
@@ -425,6 +429,8 @@ impl App {
         style_buttons(ctx);
         let theme = theme_from_name(settings.theme.as_deref());
         ctx.set_theme(theme);
+        let (language, note_names) = language_of(&settings);
+        apply_language(language, note_names);
         crate::staff::install(ctx);
         let keys = Arc::new(Keys::default());
         let note_sink = NoteSink::default();
@@ -492,6 +498,8 @@ impl App {
             changed_at: None,
             piano_volume,
             theme,
+            language,
+            note_names,
             held_before: Vec::new(),
             scale_notes: 0,
         }
@@ -546,6 +554,8 @@ impl App {
             favorite_instruments: self.favorite_instruments.clone(),
             notes_view: !self.editing,
             theme: theme_name(self.theme).map(str::to_owned),
+            language: self.language.map(|l| l.id().to_owned()),
+            note_names: self.note_names.map(|n| n.id().to_owned()),
             piano_volume: Some(self.piano_volume).filter(|v| (v - 1.0).abs() > f32::EPSILON),
             tips_done: self.tips_done.clone(),
             timing_offset_ms: (self.timing_offset_ms != 0.0).then_some(self.timing_offset_ms),
@@ -593,7 +603,8 @@ impl App {
         } else {
             Choice::Feature(self.features.active.id())
         };
-        let menu: Vec<_> = self.features.listed().map(|f| (f.id(), f.name(), f.hint())).collect();
+        let menu: Vec<(&'static str, String, String)> =
+            self.features.listed().map(|f| (f.id(), f.name(), f.hint())).collect();
         let mut choice = None;
         // The left part gives way (truncated) when the window is narrow; the picker stays whole.
         egui::Sides::new().shrink_left().truncate().show(
@@ -602,17 +613,18 @@ impl App {
                 ui.label(RichText::new("onezan").strong().size(18.0));
                 ui.separator();
                 let section = |label| session.and_then(|s| s.section(label));
-                let short = |label| section(label).map_or("none", |s: &Section| s.short.as_str());
-                let r = toggle(ui, instruments, format!("Instrument: {}", shorten(short("plugin"))));
+                let none = tr!("bar-none");
+                let short = |label| section(label).map_or(none.as_str(), |s: &Section| s.short.as_str());
+                let r = toggle(ui, instruments, tr!("bar-instrument", name = shorten(short("plugin"))));
                 if let Some(s) = section("plugin") {
-                    r.on_hover_text(format!("Click to choose another.\n\n{}", explain(s)));
+                    r.on_hover_text(tr!("bar-instrument-hint", about = explain(s)));
                 }
                 ui.separator();
 
                 let midi = midi.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 let (text, dot) = match &midi {
                     MidiState::Connected(p) => (p.clone(), pal.good),
-                    MidiState::Waiting => ("plug in a keyboard".to_string(), Color32::GRAY),
+                    MidiState::Waiting => (tr!("bar-midi-waiting"), Color32::GRAY),
                     MidiState::Failed(e) => (e.clone(), pal.bad),
                 };
                 let connected = match &midi {
@@ -637,9 +649,7 @@ impl App {
                 let pedal = if keys.sustain() { pal.fair } else { pal.track };
                 pedal_clicked = pedal_item(ui, pedal);
                 // What onezan is for now, chosen from its features.
-                let r = mode_button(ui, !editing, &notes_label).on_hover_text(
-                    "What onezan is for now: learn a song, scales or sight reading, play freely, or edit the sound",
-                );
+                let r = mode_button(ui, !editing, &notes_label).on_hover_text(tr!("bar-mode-hint"));
                 egui::Popup::menu(&r)
                     .align(egui::RectAlign::BOTTOM_START)
                     .show(|ui| feature_menu(ui, &menu, current, &mut choice));
@@ -650,8 +660,7 @@ impl App {
                     profile_pick = profile_menu(ui, p);
                     ui.separator();
                 }
-                toggle(ui, options, "Options")
-                    .on_hover_text("Audio output, MIDI timing, the click's sound and profiles, in a window of its own");
+                toggle(ui, options, tr!("bar-options")).on_hover_text(tr!("bar-options-hint"));
                 if let Some(m) = &metronome {
                     ui.separator();
                     metronome_controls(ui, m, tap);
@@ -695,10 +704,8 @@ impl App {
             Pick::Timing(t) => s.set_timing(t),
             Pick::Output(o) => {
                 self.audio_note = s.set_output(o.as_ref()).err().map(|e| {
-                    let name = o
-                        .as_ref()
-                        .map_or_else(|| "the automatic choice".to_owned(), Output::label);
-                    format!("{name} did not work ({e:#}); playing through the automatic choice")
+                    let name = o.as_ref().map_or_else(|| tr!("audio-automatic-choice"), Output::label);
+                    tr!("audio-failed", name = name, why = format!("{e:#}"))
                 });
                 crate::report::print_report(s);
             }
@@ -714,6 +721,7 @@ impl App {
         let size = &mut self.options_size;
         let (session, audio_note, lists) = (self.session.as_ref(), self.audio_note.as_deref(), &mut self.menus);
         let theme = &mut self.theme;
+        let (language, note_names) = (&mut self.language, &mut self.note_names);
         let mut pick = None;
         let calibration_state = CalibrationState {
             measured: self.calibrating.as_ref().map(|(c, ..)| c.offsets_ms.len()),
@@ -731,12 +739,12 @@ impl App {
             }
             egui::CentralPanel::default().show(ui, |ui| {
                 fit.show(ui, |ui| {
-                    ui.heading("Metronome");
+                    ui.heading(tr!("options-metronome"));
                     ui.add_space(6.0);
                     match &metronome {
                         Some(m) => metronome_options(ui, m),
                         None => {
-                            ui.label("No audio: nothing to set.");
+                            ui.label(tr!("options-no-audio"));
                         }
                     }
                     if let Some(s) = session {
@@ -745,29 +753,32 @@ impl App {
                                 .map_or_else(String::new, |sec: &Section| sec.short.clone())
                         };
                         ui.add_space(12.0);
-                        ui.heading("Audio output");
-                        ui.label(RichText::new(format!("In use: {}", in_use("audio out"))).weak())
+                        ui.heading(tr!("options-audio"));
+                        ui.label(RichText::new(tr!("options-in-use", what = in_use("audio out"))).weak())
                             .on_hover_text(s.section("audio out").map_or_else(String::new, explain));
                         ui.add_space(4.0);
                         // Listed when the window opens (it takes a moment), again after it is reopened.
                         let outputs = lists.outputs.get_or_insert_with(onezan_engine::audio_outputs);
                         output_menu(ui, outputs, s, audio_note, &mut pick);
                         ui.add_space(12.0);
-                        ui.heading("MIDI timing");
-                        ui.label(RichText::new(format!("In use: {}", in_use("timing"))).weak())
+                        ui.heading(tr!("options-timing"));
+                        ui.label(RichText::new(tr!("options-in-use", what = in_use("timing"))).weak())
                             .on_hover_text(s.section("timing").map_or_else(String::new, explain));
                         ui.add_space(4.0);
                         timing_menu(ui, s.timing(), &mut pick);
                         ui.add_space(12.0);
-                        ui.heading("Timing calibration");
+                        ui.heading(tr!("options-calibration"));
                         *calibration_action = calibration_section(ui, &calibration_state, s.output_delay());
                     }
                     ui.add_space(12.0);
-                    ui.heading("Appearance");
+                    ui.heading(tr!("options-language"));
+                    language_options(ui, language, note_names);
+                    ui.add_space(12.0);
+                    ui.heading(tr!("options-appearance"));
                     crate::widgets::row(ui, |ui| {
                         for (choice, label) in [
-                            (egui::ThemePreference::Dark, "Dark"),
-                            (egui::ThemePreference::Light, "Light"),
+                            (egui::ThemePreference::Dark, tr!("options-dark")),
+                            (egui::ThemePreference::Light, tr!("options-light")),
                         ] {
                             if ui.radio_value(theme, choice, label).clicked() {
                                 ui.ctx().set_theme(choice);
@@ -775,7 +786,7 @@ impl App {
                         }
                     });
                     ui.add_space(12.0);
-                    ui.heading("Profiles");
+                    ui.heading(tr!("options-profiles"));
                     *profile_action = profile_section(ui, profiles, form);
                 });
             });
@@ -840,7 +851,7 @@ impl App {
                 Some(s)
             }
             Err(e) => {
-                self.instrument_note = Some(format!("Could not switch: {e}"));
+                self.instrument_note = Some(tr!("instrument-switch-failed", why = e));
                 previous.and_then(|p| {
                     opts.plugin = Some(p);
                     start_session(ctx, &opts, &self.keys, &self.midi).ok()
@@ -852,7 +863,7 @@ impl App {
             m.set_on(ticking);
         }
         apply_piano_volume(session.as_ref(), self.piano_volume);
-        self.error = session.is_none().then(|| "no instrument could be started".to_owned());
+        self.error = session.is_none().then(|| tr!("instrument-none-started"));
         (self.editor, self.editor_note) = session.as_ref().map_or((None, None), |s| make_editor(ctx, s));
         self.session = session;
     }
@@ -901,19 +912,19 @@ impl App {
                 }
                 crate::widgets::row(ui, |ui| {
                     if ui
-                        .button("Rescan")
-                        .on_hover_text("Look for instruments again, after installing one")
+                        .button(tr!("instruments-rescan"))
+                        .on_hover_text(tr!("instruments-rescan-hint"))
                         .clicked()
                     {
                         rescan = true;
                     }
-                    ui.label(RichText::new(format!("{} installed", list.len())).weak());
+                    ui.label(RichText::new(tr!("instruments-installed", n = list.len())).weak());
                 });
                 ui.separator();
                 if list.is_empty() {
                     let dirs = onezan_vst3_host::default_search_paths();
                     let dirs: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
-                    ui.label(format!("No VST3 instruments found in:\n{}", dirs.join("\n")));
+                    ui.label(tr!("instruments-none-found", dirs = dirs.join("\n")));
                     ui.separator();
                 }
                 // Starred ones in a group above.
@@ -933,12 +944,12 @@ impl App {
                 };
                 fit.show(ui, |ui| {
                     if !starred.is_empty() {
-                        ui.label(RichText::new("Favorites").strong());
+                        ui.label(RichText::new(tr!("scales-favorites")).strong());
                         for r in &starred {
                             row(ui, r);
                         }
                         ui.separator();
-                        ui.label(RichText::new("All instruments").strong());
+                        ui.label(RichText::new(tr!("instruments-all")).strong());
                     }
                     for r in &rest {
                         row(ui, r);
@@ -1024,7 +1035,7 @@ impl App {
             (Some(s), None) => {
                 let name = s.section("plugin").map_or("", |p| p.short.as_str());
                 let why = self.editor_note.as_deref().unwrap_or("");
-                ui.label(RichText::new(format!("{name}\n\nIts own window cannot be shown here: {why}")).weak());
+                ui.label(RichText::new(tr!("instrument-no-window", name = name, why = why)).weak());
             }
             (None, None) => {}
         });
@@ -1047,16 +1058,10 @@ impl App {
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             upright_piano(ui.painter(), rect, grey);
             ui.add_space(16.0);
-            ui.label(RichText::new(crate::piano::NAME).size(18.0).color(grey));
-            ui.label(RichText::new("FreePats \"Upright Piano KW\", a Kawai upright piano (public domain)").weak());
+            ui.label(RichText::new(tr!("piano-name")).size(18.0).color(grey));
+            ui.label(RichText::new(tr!("piano-credit")).weak());
             if fallback {
-                ui.label(
-                    RichText::new(
-                        "No VST3 instrument could be loaded. Install one and choose it under Instrument for \
-                         other sounds: a free one to start with is Surge XT.",
-                    )
-                    .weak(),
-                );
+                ui.label(RichText::new(tr!("piano-fallback")).weak());
             }
             ui.add_space(16.0);
             // A row of its own, centred under the text (a slider alone keeps to the left).
@@ -1156,29 +1161,33 @@ impl App {
         }
         let tip = if reading.is_none() { self.tip() } else { None };
         if let Some(t) = tip {
-            let text = t.text(&self.features.active.fingering().0.name());
+            let scale = match self.features.active.fingering().0 {
+                Preview::Scale(s) => names::scale(s),
+                Preview::Off => tr!("scales-none"),
+            };
+            let text = t.text(&scale);
             ui.horizontal_centered(|ui| ui.label(text));
             return;
         }
         ui.horizontal_centered(|ui| match (&reading, &self.last_chord) {
             (Some(Reading::Chord(c)), _) => {
-                ui.label(RichText::new(&c.symbol).strong().size(22.0));
-                ui.label(RichText::new(&c.name).size(15.0));
-                ui.label(RichText::new(&c.notes).weak().size(15.0));
+                ui.label(RichText::new(names::chord_symbol(c)).strong().size(22.0));
+                ui.label(RichText::new(names::chord_name(c)).size(15.0));
+                ui.label(RichText::new(names::notes(&c.tones)).weak().size(15.0));
             }
-            (Some(Reading::Notes { notes, interval }), _) => {
-                ui.label(RichText::new(notes).size(15.0));
+            (Some(Reading::Notes { tones, interval, .. }), _) => {
+                ui.label(RichText::new(names::notes(tones)).size(15.0));
                 if let Some(i) = interval {
-                    ui.label(RichText::new(*i).weak().size(15.0));
+                    ui.label(RichText::new(names::interval(*i)).weak().size(15.0));
                 }
             }
             (None, Some(c)) => {
-                ui.label(RichText::new(&c.symbol).weak().size(22.0));
-                ui.label(RichText::new(&c.name).weak().size(15.0));
-                ui.label(RichText::new(&c.notes).weak().size(15.0));
+                ui.label(RichText::new(names::chord_symbol(c)).weak().size(22.0));
+                ui.label(RichText::new(names::chord_name(c)).weak().size(15.0));
+                ui.label(RichText::new(names::notes(&c.tones)).weak().size(15.0));
             }
             (None, None) => {
-                ui.label(RichText::new("Play a chord to see its name and fingering").weak());
+                ui.label(RichText::new(tr!("chord-line-empty")).weak());
             }
         });
     }
@@ -1316,6 +1325,8 @@ impl App {
         self.recorded_scale = None;
         self.theme = theme_from_name(settings.theme.as_deref());
         ctx.set_theme(self.theme);
+        (self.language, self.note_names) = language_of(&settings);
+        apply_language(self.language, self.note_names);
         self.features = Features::new(&settings, feature_from(&settings));
         self.tips_done.clone_from(&settings.tips_done);
         self.scale_notes = 0;
@@ -1345,13 +1356,13 @@ impl App {
     fn mode_label(&self) -> String {
         let f = &self.features.active;
         if !self.editing {
-            return f.name().to_owned();
+            return f.name();
         }
         f.practice().and_then(Practice::live).map_or_else(
-            || EDIT_INSTRUMENT.to_owned(),
+            || tr!("edit-instrument"),
             |r| {
                 let (hit, all) = r.score();
-                format!("{EDIT_INSTRUMENT} · {} ▶ {hit}/{all}", f.name())
+                format!("{} · {} ▶ {hit}/{all}", tr!("edit-instrument"), f.name())
             },
         )
     }
@@ -1454,8 +1465,8 @@ impl App {
             ui.set_min_width(ui.available_width());
             self.with_feature(&ctx, |f, cx| {
                 if let Some(p) = f.practice() {
-                    let label = if p.running() { "■ Stop" } else { "▶ Start" };
-                    if ui.button(label).on_hover_text("Space").clicked() {
+                    let label = if p.running() { tr!("run-stop") } else { tr!("run-start") };
+                    if ui.button(label).on_hover_text(tr!("key-space")).clicked() {
                         crate::features::toggle_run(f, cx);
                     }
                 }
@@ -1464,8 +1475,8 @@ impl App {
                         ui,
                         view,
                         &[
-                            (View::Falling, "Falling notes", "The notes fall onto the keys"),
-                            (View::Staff, "Staff", "The notes in music notation, a page at a time"),
+                            (View::Falling, &tr!("view-falling"), &tr!("view-falling-hint")),
+                            (View::Staff, &tr!("view-staff"), &tr!("view-staff-hint")),
                         ],
                     );
                     ui.separator();
@@ -1534,9 +1545,7 @@ impl App {
         match cal.outcome() {
             Some(crate::calibration::Outcome::Offset(ms)) => self.timing_offset_ms = ms,
             Some(crate::calibration::Outcome::Uneven(spread)) => {
-                self.calibration_note = Some(format!(
-                    "The notes were too uneven to measure (±{spread:.0} ms): try again, as steadily as you can"
-                ));
+                self.calibration_note = Some(tr!("calibration-uneven", ms = format!("{spread:.0}")));
             }
             None => {}
         }
@@ -1656,8 +1665,8 @@ fn instrument_rows(scan: &crate::known_plugins::Scan) -> Vec<(String, RichText, 
     if crate::piano::available() {
         rows.push((
             onezan_engine::BUILT_IN_PIANO.to_owned(),
-            RichText::new(format!("{}   FreePats Upright Piano KW", crate::piano::NAME)),
-            "Built into onezan: a Kawai upright piano (public domain)".to_owned(),
+            RichText::new(format!("{}   FreePats Upright Piano KW", tr!("piano-name"))),
+            tr!("piano-built-in-hint"),
         ));
     }
     rows.extend(scan.plugins.iter().map(|p| {
@@ -1667,10 +1676,11 @@ fn instrument_rows(scan: &crate::known_plugins::Scan) -> Vec<(String, RichText, 
             None => (p.class_id.clone(), RichText::new(text), path.to_string()),
             Some(during) => (
                 p.class_id.clone(),
-                RichText::new(format!("{text}   (crashed onezan)")).weak(),
-                format!(
-                    "{path}\nIt crashed onezan {} last time, so it is not loaded by itself. Click to try it again.",
-                    during.describe()
+                RichText::new(tr!("instrument-crashed", name = text)).weak(),
+                tr!(
+                    "instrument-crashed-hint",
+                    path = path.to_string(),
+                    during = during.describe()
                 ),
             ),
         }
@@ -1693,18 +1703,16 @@ fn skipped_bundles(
         return;
     }
     ui.separator();
-    ui.label(RichText::new("Skipped").strong())
-        .on_hover_text("These crashed onezan while it looked at them, so they are left out");
+    ui.label(RichText::new(tr!("instruments-skipped")).strong())
+        .on_hover_text(tr!("instruments-skipped-hint"));
     for (bundle, _) in skipped {
         crate::widgets::row(ui, |ui| {
             let name = bundle.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
             ui.label(RichText::new(name).weak())
-                .on_hover_text(format!("{}\nIt crashed onezan while it was scanned.", bundle.display()));
+                .on_hover_text(tr!("instruments-skipped-one", path = bundle.display().to_string()));
             if ui
-                .small_button("Try again")
-                .on_hover_text(
-                    "Look at it again now. If it crashes onezan again, it is skipped again at the next start.",
-                )
+                .small_button(tr!("instruments-try-again"))
+                .on_hover_text(tr!("instruments-try-again-hint"))
                 .clicked()
             {
                 *retry = Some(bundle.clone());
@@ -1764,8 +1772,8 @@ fn apply_metronome(m: &Metronome, s: &MetronomeSettings, tempo: bool) {
 /// along keeps the metronome's time whether it is heard or not.
 fn metronome_controls(ui: &mut egui::Ui, m: &Metronome, tap: &mut TapTempo) {
     if ui
-        .button("Tap")
-        .on_hover_text("Tap the tempo: click in time, or press T (a pause of 3 s starts over)")
+        .button(tr!("metronome-tap"))
+        .on_hover_text(tr!("metronome-tap-hint"))
         .clicked()
     {
         tap_tempo(ui.ctx(), m, tap);
@@ -1773,14 +1781,14 @@ fn metronome_controls(ui: &mut egui::Ui, m: &Metronome, tap: &mut TapTempo) {
     let mut bpm = m.bpm();
     let r = ui
         .add(egui::DragValue::new(&mut bpm).range(MIN_BPM..=MAX_BPM).suffix(" BPM"))
-        .on_hover_text("Tempo: drag, scroll or type");
+        .on_hover_text(tr!("metronome-tempo-hint"));
     if r.changed() {
         m.set_bpm(bpm);
     }
     let on = m.is_on();
     let r = ui
         .add(egui::Button::new("").selected(on).min_size(egui::vec2(34.0, 24.0)))
-        .on_hover_text("Metronome: start or stop");
+        .on_hover_text(tr!("metronome-switch-hint"));
     let colour = ui.style().interact_selectable(&r, on).fg_stroke.color;
     metronome_icon(ui.painter(), r.rect, colour);
     if r.clicked() {
@@ -1837,13 +1845,7 @@ impl TapTempo {
 /// The Options window's profiles: the one in use chosen, others added, renamed and deleted.
 fn profile_section(ui: &mut egui::Ui, profiles: &Profiles, form: &mut ProfileForm) -> Option<ProfileAction> {
     let mut action = None;
-    ui.label(
-        RichText::new(
-            "For people sharing this computer: each has their own practice history, \
-             lessons, instrument and sound, metronome and theme. Audio and keyboard are shared.",
-        )
-        .weak(),
-    );
+    ui.label(RichText::new(tr!("profiles-about")).weak());
     ui.add_space(4.0);
     for p in &profiles.list {
         let current = p.id == profiles.current;
@@ -1859,10 +1861,10 @@ fn profile_section(ui: &mut egui::Ui, profiles: &Profiles, form: &mut ProfileFor
                     r.request_focus();
                 }
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if ui.button("OK").clicked() || enter {
+                if ui.button(tr!("ok")).clicked() || enter {
                     action = Some(ProfileAction::Rename(id.clone(), name.clone()));
                 }
-                done = ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                done = ui.button(tr!("cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
             });
             if done {
                 form.renaming = None;
@@ -1870,12 +1872,12 @@ fn profile_section(ui: &mut egui::Ui, profiles: &Profiles, form: &mut ProfileFor
             continue;
         }
         if form.deleting.as_deref() == Some(p.id.as_str()) {
-            ui.label(format!("Delete {} and their practice history?", p.name));
+            ui.label(tr!("profiles-delete-confirm", name = p.name.clone()));
             crate::widgets::row(ui, |ui| {
-                if ui.button("Delete").clicked() {
+                if ui.button(tr!("profiles-delete")).clicked() {
                     action = Some(ProfileAction::Delete(p.id.clone()));
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr!("cancel")).clicked() {
                     form.deleting = None;
                 }
             });
@@ -1885,7 +1887,7 @@ fn profile_section(ui: &mut egui::Ui, profiles: &Profiles, form: &mut ProfileFor
             if ui.radio(current, &p.name).clicked() && !current {
                 action = Some(ProfileAction::Switch(p.id.clone()));
             }
-            if ui.small_button("Rename").clicked() {
+            if ui.small_button(tr!("profiles-rename")).clicked() {
                 form.renaming = Some((p.id.clone(), p.name.clone()));
                 form.focus_rename = true;
                 form.deleting = None;
@@ -1893,11 +1895,11 @@ fn profile_section(ui: &mut egui::Ui, profiles: &Profiles, form: &mut ProfileFor
             if profiles.list.len() > 1 {
                 let main = p.id == crate::profiles::MAIN;
                 let why = if main {
-                    "The first profile stays: rename it instead"
+                    tr!("profiles-first-stays")
                 } else {
-                    "Switch to another profile first"
+                    tr!("profiles-switch-first")
                 };
-                let r = ui.add_enabled(!main && !current, egui::Button::new("Delete").small());
+                let r = ui.add_enabled(!main && !current, egui::Button::new(tr!("profiles-delete")).small());
                 if r.clicked() {
                     form.deleting = Some(p.id.clone());
                     form.renaming = None;
@@ -1910,14 +1912,12 @@ fn profile_section(ui: &mut egui::Ui, profiles: &Profiles, form: &mut ProfileFor
     crate::widgets::row(ui, |ui| {
         let r = ui.add(
             egui::TextEdit::singleline(&mut form.new_name)
-                .hint_text("Name")
+                .hint_text(tr!("profiles-name"))
                 .char_limit(crate::profiles::MAX_NAME)
                 .desired_width(160.0),
         );
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let add = ui
-            .button("Add profile")
-            .on_hover_text("A new profile, starting fresh; onezan switches to it");
+        let add = ui.button(tr!("profiles-add")).on_hover_text(tr!("profiles-add-hint"));
         if add.clicked() || (enter && !form.new_name.trim().is_empty()) {
             action = Some(ProfileAction::Add(form.new_name.clone()));
         }
@@ -1931,7 +1931,7 @@ fn profile_menu(ui: &mut egui::Ui, profiles: &Profiles) -> Option<ProfileAction>
     let mut action = None;
     let r = ui
         .button(shorten(profiles.current_name()))
-        .on_hover_text("Whose practice this is: click to switch to someone else");
+        .on_hover_text(tr!("profiles-menu-hint"));
     egui::Popup::menu(&r)
         .align(egui::RectAlign::BOTTOM_END)
         .align_alternatives(&[egui::RectAlign::BOTTOM_START])
@@ -1969,14 +1969,14 @@ fn calibration_section(
     use crate::calibration::{BPM, CLICKS, describe};
     let mut action = None;
     if let Some(n) = state.measured {
-        ui.label(RichText::new(format!("Play any key on each click: {n} of {CLICKS}")).strong());
-        if ui.button("Stop").clicked() {
+        ui.label(RichText::new(tr!("calibration-running", n = n, of = CLICKS)).strong());
+        if ui.button(tr!("calibration-stop")).clicked() {
             action = Some(CalibrationAction::Stop);
         }
         return action;
     }
     ui.label(if state.offset_ms == 0.0 {
-        "Not calibrated: notes are judged as they arrive".to_owned()
+        tr!("calibration-not-done")
     } else {
         describe(state.offset_ms)
     });
@@ -1985,38 +1985,25 @@ fn calibration_section(
     }
     crate::widgets::row(ui, |ui| {
         if ui
-            .button("Calibrate")
-            .on_hover_text(format!(
-                "The metronome clicks at {BPM}: play any key on each click, {CLICKS} times after the \
-                 first two. onezan measures how late your notes arrive after the click you hear (sound \
-                 out, MIDI in, Bluetooth headphones, your own habit) and takes it off when judging \
-                 timing. Again after changing the audio output or headphones."
-            ))
+            .button(tr!("calibration-calibrate"))
+            .on_hover_text(tr!("calibration-hint", bpm = BPM, clicks = CLICKS))
             .clicked()
         {
             action = Some(CalibrationAction::Start);
         }
-        if state.offset_ms != 0.0 && ui.button("Reset").clicked() {
+        if state.offset_ms != 0.0 && ui.button(tr!("calibration-reset")).clicked() {
             action = Some(CalibrationAction::Reset);
         }
     });
     ui.label(
         RichText::new(delay.map_or_else(
-            || "The audio system does not say how long until a click is heard: calibrate for that".to_owned(),
-            |d| {
-                format!(
-                    "The audio system reports {} ms until a click is heard: already allowed for",
-                    d.as_millis()
-                )
-            },
+            || tr!("calibration-delay-unknown"),
+            |d| tr!("calibration-delay", ms = d.as_millis()),
         ))
         .weak(),
     );
     action
 }
-
-/// The purple button's last entry: the instrument's own window, over the feature.
-const EDIT_INSTRUMENT: &str = "Edit instrument";
 
 /// A choice in the purple button's menu.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2031,14 +2018,15 @@ enum Choice {
 /// `current` marked. A click sets `pick`.
 fn feature_menu(
     ui: &mut egui::Ui,
-    features: &[(&'static str, &str, &str)],
+    features: &[(&'static str, String, String)],
     current: Choice,
     pick: &mut Option<Choice>,
 ) {
-    for &(id, name, hint) in features {
+    for (id, name, hint) in features {
+        let id = *id;
         if ui
-            .add(egui::Button::selectable(current == Choice::Feature(id), name))
-            .on_hover_text(hint)
+            .add(egui::Button::selectable(current == Choice::Feature(id), name.as_str()))
+            .on_hover_text(hint.as_str())
             .clicked()
         {
             *pick = Some(Choice::Feature(id));
@@ -2046,8 +2034,11 @@ fn feature_menu(
     }
     ui.separator();
     if ui
-        .add(egui::Button::selectable(current == Choice::Instrument, EDIT_INSTRUMENT))
-        .on_hover_text("The instrument's own window, to change its sound (what the feature was doing goes on)")
+        .add(egui::Button::selectable(
+            current == Choice::Instrument,
+            tr!("edit-instrument"),
+        ))
+        .on_hover_text(tr!("edit-instrument-hint"))
         .clicked()
     {
         *pick = Some(Choice::Instrument);
@@ -2195,7 +2186,7 @@ fn metronome_options(ui: &mut egui::Ui, m: &Metronome) {
         .spacing([16.0, 10.0])
         .show(ui, |ui| {
             crate::widgets::controls_line_up(ui);
-            ui.label("Volume");
+            ui.label(tr!("volume"));
             let mut volume = m.volume();
             let r = ui.add(percent_slider(&mut volume, 1.0));
             if r.changed() {
@@ -2206,11 +2197,16 @@ fn metronome_options(ui: &mut egui::Ui, m: &Metronome) {
             }
             ui.end_row();
 
-            ui.label("Sound");
+            ui.label(tr!("metronome-sound"));
             crate::widgets::row(ui, |ui| {
                 let mut click = m.click();
                 for c in Click::ALL {
-                    if ui.radio_value(&mut click, c, c.name()).clicked() {
+                    let name = match c {
+                        Click::Tick => tr!("click-tick"),
+                        Click::Wood => tr!("click-wood"),
+                        Click::Beep => tr!("click-beep"),
+                    };
+                    if ui.radio_value(&mut click, c, name).clicked() {
                         m.set_click(c);
                         m.play_sample();
                     }
@@ -2218,6 +2214,69 @@ fn metronome_options(ui: &mut egui::Ui, m: &Metronome) {
             });
             ui.end_row();
         });
+}
+
+/// The language and note naming `settings` choose (`None`: automatic).
+fn language_of(settings: &Settings) -> (Option<Lang>, Option<Naming>) {
+    (
+        settings.language.as_deref().and_then(Lang::from_id),
+        settings.note_names.as_deref().and_then(Naming::from_id),
+    )
+}
+
+/// Shows the UI in `language` (automatic: the system's), naming notes `naming`'s way
+/// (automatic: as that language's learners are taught).
+fn apply_language(language: Option<Lang>, naming: Option<Naming>) {
+    let lang = language.unwrap_or_else(i18n::system);
+    i18n::set(lang);
+    names::set(naming.unwrap_or_else(|| Naming::of(lang)));
+}
+
+/// The language and note-naming menus. A change applies at once.
+fn language_options(ui: &mut egui::Ui, language: &mut Option<Lang>, naming: &mut Option<Naming>) {
+    let before = (*language, *naming);
+    crate::widgets::row(ui, |ui| {
+        let lang_name = |l: Option<Lang>| {
+            l.map_or_else(
+                || tr!("options-automatic", choice = i18n::system().own_name()),
+                |l| l.own_name().to_owned(),
+            )
+        };
+        egui::ComboBox::from_id_salt("language")
+            .selected_text(lang_name(*language))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(language, None, lang_name(None));
+                for l in Lang::ALL {
+                    ui.selectable_value(language, Some(l), l.own_name());
+                }
+            })
+            .response
+            .on_hover_text(tr!("options-language-hint"));
+    });
+    ui.add_space(4.0);
+    crate::widgets::row(ui, |ui| {
+        ui.label(tr!("options-note-names"));
+        let lang = language.unwrap_or_else(i18n::system);
+        let naming_name = |n: Option<Naming>| {
+            n.map_or_else(
+                || tr!("options-automatic", choice = Naming::of(lang).label()),
+                Naming::label,
+            )
+        };
+        egui::ComboBox::from_id_salt("note names")
+            .selected_text(naming_name(*naming))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(naming, None, naming_name(None));
+                for n in Naming::ALL {
+                    ui.selectable_value(naming, Some(n), n.label());
+                }
+            })
+            .response
+            .on_hover_text(tr!("options-note-names-hint"));
+    });
+    if (*language, *naming) != before {
+        apply_language(*language, *naming);
+    }
 }
 
 /// The theme saved as `name`: "light", or else dark (the default).
@@ -2290,7 +2349,7 @@ fn shorten(name: &str) -> String {
 fn pedal_item(ui: &mut egui::Ui, colour: Color32) -> bool {
     let r = ui
         .horizontal(|ui| {
-            ui.label(RichText::new("Pedal").weak());
+            ui.label(RichText::new(tr!("pedal")).weak());
             let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
             ui.painter().circle_filled(rect.center(), 4.0, colour);
         })
@@ -2298,7 +2357,7 @@ fn pedal_item(ui: &mut egui::Ui, colour: Color32) -> bool {
     let clicked = ui
         .interact(r.rect, ui.id().with("pedal"), egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Click to hold the sustain pedal down; click again, or release the real pedal, to let go")
+        .on_hover_text(tr!("pedal-hint"))
         .clicked();
     ui.separator();
     clicked
@@ -2321,8 +2380,8 @@ fn menu_item(
     let text = if value.is_empty() { "…" } else { value };
     let r = ui.button(format!("{text} ⏷"));
     let r = match why {
-        Some(s) => r.on_hover_text(format!("Click to choose.\n\n{}", explain(s))),
-        None => r.on_hover_text("Click to choose."),
+        Some(s) => r.on_hover_text(tr!("menu-choose-about", about = explain(s))),
+        None => r.on_hover_text(tr!("menu-choose")),
     };
     ui.separator();
     r
@@ -2340,15 +2399,12 @@ fn midi_menu(
     chosen: Option<&str>,
     pick: &mut Option<Pick>,
 ) {
-    if ui
-        .selectable_label(chosen.is_none(), "Automatic: the first keyboard found")
-        .clicked()
-    {
+    if ui.selectable_label(chosen.is_none(), tr!("midi-automatic")).clicked() {
         *pick = Some(Pick::Midi(None));
     }
     ui.separator();
     if ports.is_empty() {
-        ui.label(RichText::new("No MIDI inputs: plug in a keyboard").weak());
+        ui.label(RichText::new(tr!("midi-none")).weak());
     }
     egui::ScrollArea::vertical().max_height(MENU_HEIGHT).show(ui, |ui| {
         for p in ports {
@@ -2366,10 +2422,7 @@ fn output_menu(ui: &mut egui::Ui, outputs: &[Output], session: &Session, note: O
         ui.separator();
     }
     let chosen = session.chosen_output();
-    if ui
-        .selectable_label(chosen.is_none(), "Automatic: the lowest latency this system offers")
-        .clicked()
-    {
+    if ui.selectable_label(chosen.is_none(), tr!("audio-automatic")).clicked() {
         *pick = Some(Pick::Output(None));
     }
     ui.separator();
@@ -2393,9 +2446,9 @@ fn output_menu(ui: &mut egui::Ui, outputs: &[Output], session: &Session, note: O
 fn timing_menu(ui: &mut egui::Ui, now: Option<MidiTiming>, pick: &mut Option<Pick>) {
     for t in MidiTiming::ALL {
         let what = match t {
-            MidiTiming::Auto => "Auto: exact when blocks are short, else immediate",
-            MidiTiming::Exact => "Exact: notes keep their spacing, one block later",
-            MidiTiming::Immediate => "Immediate: no extra delay, but uneven",
+            MidiTiming::Auto => tr!("timing-auto"),
+            MidiTiming::Exact => tr!("timing-exact"),
+            MidiTiming::Immediate => tr!("timing-immediate"),
         };
         if ui.selectable_label(now == Some(t), what).clicked() {
             *pick = Some(Pick::Timing(t));
@@ -2407,12 +2460,12 @@ fn timing_menu(ui: &mut egui::Ui, now: Option<MidiTiming>, pick: &mut Option<Pic
 fn explain(s: &Section) -> String {
     let lines = s.considered.iter().map(|c| match c.verdict {
         Verdict::Used => format!("✔ {}\n    {}", c.name, c.why),
-        Verdict::NotUsed => format!("· {}\n    not used: {}", c.name, c.why),
-        Verdict::Unavailable => format!("· {}\n    unavailable: {}", c.name, c.why),
+        Verdict::NotUsed => tr!("explain-not-used", name = c.name.clone(), why = c.why.clone()),
+        Verdict::Unavailable => tr!("explain-unavailable", name = c.name.clone(), why = c.why.clone()),
     });
     let mut text: Vec<String> = lines.collect();
     if text.is_empty() {
-        text.push("nothing found".into());
+        text.push(tr!("explain-nothing"));
     }
     if !s.hint.is_empty() {
         text.push(s.hint.to_string());

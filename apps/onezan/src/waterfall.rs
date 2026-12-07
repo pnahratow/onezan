@@ -112,7 +112,7 @@ pub fn draw(
                 painter.text(
                     pos2(rect.center().x, bottom),
                     Align2::CENTER_BOTTOM,
-                    n.name(),
+                    crate::names::note(n.spelled()),
                     FontId::proportional(name_size),
                     Color32::WHITE.gamma_multiply(0.85),
                 );

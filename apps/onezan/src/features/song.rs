@@ -11,8 +11,10 @@ use serde::{Deserialize, Serialize};
 
 use super::practice::{self, Practice, Stage};
 use super::{Cx, Feature, Press, View};
+use crate::i18n::tr;
+use crate::names;
 use onezan_music::fingering::{Exercise, Preview};
-use onezan_music::song::{Key, Run, Song};
+use onezan_music::song::{Key, MidiError, Run, Song};
 
 #[derive(Default)]
 pub struct SongFeature {
@@ -89,12 +91,12 @@ impl Feature for SongFeature {
         "song"
     }
 
-    fn name(&self) -> &'static str {
-        "Learn a song"
+    fn name(&self) -> String {
+        tr!("song-name")
     }
 
-    fn hint(&self) -> &'static str {
-        "A MIDI file falls onto the keys (or shows on the staff), to play along"
+    fn hint(&self) -> String {
+        tr!("song-hint")
     }
 
     fn load(&mut self, saved: Option<&serde_json::Value>, old: &crate::settings::Settings) {
@@ -160,7 +162,7 @@ impl Feature for SongFeature {
 
     fn controls(&mut self, ui: &mut egui::Ui, cx: &mut Cx<'_>) {
         if let Some((song, path)) = &self.song {
-            ui.label(RichText::new(format!("Song: {}", song.name)).strong())
+            ui.label(RichText::new(tr!("song-label", name = song.name.clone())).strong())
                 .on_hover_text(path.display().to_string());
             let shown = song.key;
             if let Some(choice) = self.key_menu(ui, shown) {
@@ -168,25 +170,29 @@ impl Feature for SongFeature {
                 self.write_key();
             }
             if shown.is_some() {
-                crate::widgets::toggle(ui, &mut self.show_key, "Fingering")
-                    .on_hover_text("The key's scale with its fingering on the keys");
+                crate::widgets::toggle(ui, &mut self.show_key, tr!("song-fingering"))
+                    .on_hover_text(tr!("song-fingering-hint"));
             }
             let mut heard = !self.practice.silent;
             if ui
-                .checkbox(&mut heard, "Click")
-                .on_hover_text("The metronome heard while playing along (the notes keep its time either way)")
+                .checkbox(&mut heard, tr!("song-click"))
+                .on_hover_text(tr!("song-click-hint"))
                 .changed()
             {
                 self.practice.silent = !heard;
             }
-            if ui.button("Close").on_hover_text("Close the song").clicked() {
+            if ui
+                .button(tr!("song-close"))
+                .on_hover_text(tr!("song-close-hint"))
+                .clicked()
+            {
                 self.practice.stop(cx);
                 self.song = None;
             }
         }
         if ui
-            .button("Open song…")
-            .on_hover_text("A MIDI file (.mid); or drop one on the window")
+            .button(tr!("song-open"))
+            .on_hover_text(tr!("song-open-hint"))
             .clicked()
         {
             self.pick(cx.ctx);
@@ -194,13 +200,13 @@ impl Feature for SongFeature {
         if let Some(note) = &self.note {
             ui.label(RichText::new(note).color(crate::palette::of(ui.visuals().dark_mode).bad));
         } else if self.song.is_none() {
-            ui.label(RichText::new("or drop a MIDI file here").weak());
+            ui.label(RichText::new(tr!("song-or-drop")).weak());
         }
     }
 
     fn draw(&self, painter: &egui::Painter, area: egui::Rect, spans: &[(u8, f32, f32)], cx: &Cx<'_>) {
         let Some((song, _)) = &self.song else {
-            practice::nothing(painter, area, "Open a song: a MIDI file, or drop one here");
+            practice::nothing(painter, area, &tr!("song-nothing"));
             return;
         };
         let stage = Stage {
@@ -209,7 +215,7 @@ impl Feature for SongFeature {
             // The key the file gives (none: C major's).
             sig: song.key.map_or(0, |k| k.sharps),
             bottom: 0.0,
-            start: "Space".to_owned(),
+            start: tr!("key-space"),
             idle: false,
             live: None,
         };
@@ -301,12 +307,12 @@ impl SongFeature {
     /// The key menu: the file's key, the guess, or any key. Returns the choice made.
     fn key_menu(&self, ui: &mut egui::Ui, shown: Option<Key>) -> Option<KeyChoice> {
         let mut picked = None;
-        let name = shown.map_or_else(|| "none".to_owned(), Key::name);
+        let name = shown.map_or_else(|| tr!("song-key-none"), names::key);
         egui::ComboBox::from_id_salt("song key")
-            .selected_text(format!("Key: {name}"))
+            .selected_text(tr!("song-key", key = name))
             .show_ui(ui, |ui| {
                 if let Some(k) = self.file_key {
-                    let r = ui.selectable_label(self.key == KeyChoice::File, format!("{} (the file's)", k.name()));
+                    let r = ui.selectable_label(self.key == KeyChoice::File, tr!("song-key-file", key = names::key(k)));
                     if r.clicked() {
                         picked = Some(KeyChoice::File);
                     }
@@ -316,7 +322,7 @@ impl SongFeature {
                     let current =
                         self.key == KeyChoice::Guess || (self.key == KeyChoice::File && self.file_key.is_none());
                     if ui
-                        .selectable_label(current, format!("{} (guessed)", k.name()))
+                        .selectable_label(current, tr!("song-key-guessed", key = names::key(k)))
                         .clicked()
                     {
                         picked = Some(KeyChoice::Guess);
@@ -327,16 +333,16 @@ impl SongFeature {
                 let mut keys: Vec<Key> = Key::all().collect();
                 keys.sort_by_key(|k| (k.minor, k.sharps.unsigned_abs(), k.sharps < 0));
                 for k in keys {
-                    if ui.selectable_label(self.key == KeyChoice::Set(k), k.name()).clicked() {
+                    if ui
+                        .selectable_label(self.key == KeyChoice::Set(k), names::key(k))
+                        .clicked()
+                    {
                         picked = Some(KeyChoice::Set(k));
                     }
                 }
             })
             .response
-            .on_hover_text(
-                "The key the song is written in: its key signature on the staff, and how its notes are \
-                 spelled. The file's, when it gives one; else guessed from the notes; or any key.",
-            );
+            .on_hover_text(tr!("song-key-hint"));
         picked
     }
 
@@ -350,15 +356,15 @@ impl SongFeature {
         let ctx = ctx.clone();
         let started = std::thread::Builder::new().name("song dialog".into()).spawn(move || {
             let path = rfd::FileDialog::new()
-                .set_title("Open a song")
-                .add_filter("MIDI files", &["mid", "midi", "kar"])
+                .set_title(tr!("song-dialog-title"))
+                .add_filter(tr!("song-dialog-filter"), &["mid", "midi", "kar"])
                 .pick_file();
             let _ = tx.send(path);
             ctx.request_repaint();
         });
         match started {
             Ok(_) => self.picking = Some(rx),
-            Err(e) => self.note = Some(format!("no file dialog: {e}")),
+            Err(e) => self.note = Some(tr!("song-no-dialog", why = e.to_string())),
         }
     }
 }
@@ -368,6 +374,15 @@ fn read_song(path: &Path) -> Result<Song, String> {
     let name = path
         .file_stem()
         .map_or_else(|| "song".to_owned(), |s| s.to_string_lossy().into_owned());
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    Song::from_midi(&bytes, &name).map_err(|e| format!("{name}: {e}"))
+    let bytes = std::fs::read(path).map_err(|e| {
+        tr!(
+            "song-cannot-read",
+            path = path.display().to_string(),
+            why = e.to_string()
+        )
+    })?;
+    Song::from_midi(&bytes, &name).map_err(|e| match e {
+        MidiError::NotMidi(why) => tr!("song-not-midi", name = name.clone(), why = why),
+        MidiError::NoNotes => tr!("song-no-notes", name = name.clone()),
+    })
 }

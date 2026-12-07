@@ -106,10 +106,10 @@ impl Cx<'_> {
 pub trait Feature {
     /// Its name in the settings.
     fn id(&self) -> &'static str;
-    /// Its name in the purple button's menu.
-    fn name(&self) -> &'static str;
+    /// Its name in the purple button's menu, in the UI's language.
+    fn name(&self) -> String;
     /// What it is for, when the menu's entry is hovered.
-    fn hint(&self) -> &'static str;
+    fn hint(&self) -> String;
 
     /// Takes its settings: `saved`, its own section (`None`: none yet), else what the settings
     /// kept before features had sections (`old`).

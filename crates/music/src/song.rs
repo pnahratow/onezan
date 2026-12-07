@@ -35,7 +35,31 @@ impl Note {
     /// Its name as written: "F#", "Bb", "E#".
     #[must_use]
     pub fn name(&self) -> String {
-        crate::chords::spell(self.letter, self.key % 12)
+        self.spelled().name()
+    }
+
+    /// How it is written, as a value.
+    #[must_use]
+    pub fn spelled(&self) -> crate::chords::Spelled {
+        crate::chords::Spelled::of(self.letter, self.key % 12)
+    }
+}
+
+/// Why a MIDI file could not be read as a song.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MidiError {
+    /// Not a Standard MIDI File: the parser's reason (English, from midly).
+    NotMidi(String),
+    /// A MIDI file with no notes in it.
+    NoNotes,
+}
+
+impl std::fmt::Display for MidiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotMidi(why) => write!(f, "not a MIDI file: {why}"),
+            Self::NoNotes => write!(f, "the file has no notes"),
+        }
     }
 }
 
@@ -117,6 +141,18 @@ impl Key {
         }
     }
 
+    /// The tonic as the key writes it (Bb, F#), as a value.
+    #[must_use]
+    pub fn tonic(self) -> crate::chords::Spelled {
+        let name = self.name();
+        let letter = crate::chords::LETTERS
+            .iter()
+            .position(|l| name.starts_with(l))
+            .and_then(|i| u8::try_from(i).ok())
+            .unwrap_or(0);
+        crate::chords::Spelled::of(letter, self.scale().root % 12)
+    }
+
     /// "Bb major", "F# minor".
     #[must_use]
     pub fn name(self) -> String {
@@ -177,9 +213,9 @@ impl Song {
     /// # Errors
     ///
     /// When the file is not a MIDI file, or has no notes.
-    pub fn from_midi(bytes: &[u8], name: &str) -> Result<Self, String> {
+    pub fn from_midi(bytes: &[u8], name: &str) -> Result<Self, MidiError> {
         use midly::{MetaMessage, MidiMessage, Smf, Timing, TrackEventKind};
-        let smf = Smf::parse(bytes).map_err(|e| format!("not a MIDI file: {e}"))?;
+        let smf = Smf::parse(bytes).map_err(|e| MidiError::NotMidi(e.to_string()))?;
         // Beats per tick (a quarter note is a beat). Timecode files: at 120 BPM, two beats a second.
         let per_tick = match smf.header.timing {
             Timing::Metrical(ppq) => 1.0 / f64::from(ppq.as_int().max(1)),
@@ -250,7 +286,7 @@ impl Song {
         }
         let parts: Vec<Part> = parts.into_values().filter(|p| !p.notes.is_empty()).collect();
         if parts.is_empty() {
-            return Err("the file has no notes".to_owned());
+            return Err(MidiError::NoNotes);
         }
         let hands = assign_hands(&parts);
         let signature = key.map(|k| k.sharps);
@@ -545,10 +581,24 @@ pub enum Grade {
     Poor,
 }
 
-/// One measure of a run, for a gauge: its value on a scale, how it rates, and its text.
+/// What a gauge measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+    /// The timing's spread, ± ms.
+    Timing,
+    /// How early (negative) or late the notes were on average, ms; within [`LEAN_MS`] on the
+    /// beat.
+    Lean,
+    /// The velocity's spread.
+    Loudness,
+    /// How far apart the hands' notes were, ms.
+    HandsApart,
+}
+
+/// One measure of a run, for a gauge: its value on a scale and how it rates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Gauge {
-    pub label: &'static str,
+    pub measure: Measure,
     pub value: f64,
     /// The scale: 0 to `max`, or `-max` to `max` when `centred` (early to late).
     pub max: f64,
@@ -556,7 +606,6 @@ pub struct Gauge {
     /// Up to here (from 0, either way when centred) good; up to `fair` fair; beyond poor.
     pub good: f64,
     pub fair: f64,
-    pub text: String,
 }
 
 impl Gauge {
@@ -574,7 +623,7 @@ impl Gauge {
 }
 
 /// An offset leaning less than this either way is not mentioned.
-const LEAN_MS: f64 = 10.0;
+pub const LEAN_MS: f64 = 10.0;
 
 impl Evenness {
     /// Its measures as gauges, those it knows: timing evenness, early or late, loudness
@@ -584,53 +633,42 @@ impl Evenness {
         let mut out = Vec::new();
         if let Some(s) = self.spread_ms {
             out.push(Gauge {
-                label: "Timing evenness",
+                measure: Measure::Timing,
                 value: s,
                 max: 60.0,
                 centred: false,
                 good: 20.0,
                 fair: crate::ladder::CLEAN_SPREAD_MS,
-                text: format!("±{s:.0} ms"),
             });
         }
         if let Some(l) = self.lean_ms {
-            let text = if l.abs() < LEAN_MS {
-                "on the beat".to_owned()
-            } else if l > 0.0 {
-                format!("{l:.0} ms late")
-            } else {
-                format!("{:.0} ms early", -l)
-            };
             out.push(Gauge {
-                label: "Early · late",
+                measure: Measure::Lean,
                 value: l,
                 max: 60.0,
                 centred: true,
                 good: LEAN_MS,
                 fair: 25.0,
-                text,
             });
         }
         if let Some(v) = self.loudness {
             out.push(Gauge {
-                label: "Loudness evenness",
+                measure: Measure::Loudness,
                 value: v,
                 max: 20.0,
                 centred: false,
                 good: 6.0,
                 fair: 10.0,
-                text: format!("±{v:.0}"),
             });
         }
         if let Some(h) = self.hands_apart_ms {
             out.push(Gauge {
-                label: "Hands together",
+                measure: Measure::HandsApart,
                 value: h,
                 max: 60.0,
                 centred: false,
                 good: 15.0,
                 fair: 30.0,
-                text: format!("{h:.0} ms apart"),
             });
         }
         out
@@ -1335,8 +1373,18 @@ mod tests {
         // The right hand 20 ms after the left on every beat.
         assert!((e.hands_apart_ms.unwrap() - 20.0).abs() < 0.5, "{e:?}");
         assert!(e.loudness.unwrap() > 4.0 && e.loudness.unwrap() < 6.0, "{e:?}");
-        let texts: Vec<String> = e.gauges().into_iter().map(|g| g.text).collect();
-        assert_eq!(texts, ["±12 ms", "10 ms late", "±5", "20 ms apart"]);
+        let gauges: Vec<(Measure, String)> = e
+            .gauges()
+            .into_iter()
+            .map(|g| (g.measure, format!("{:.0}", g.value)))
+            .collect();
+        let want = [
+            (Measure::Timing, "12"),
+            (Measure::Lean, "10"),
+            (Measure::Loudness, "5"),
+            (Measure::HandsApart, "20"),
+        ];
+        assert_eq!(gauges, want.map(|(m, v)| (m, v.to_owned())));
     }
 
     #[test]

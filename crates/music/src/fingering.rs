@@ -116,6 +116,17 @@ impl Scale {
             )
     }
 
+    /// The root as the key is written (Db major, C# minor), as a value.
+    #[must_use]
+    pub fn root_spelled(self) -> crate::chords::Spelled {
+        let letter = crate::chords::LETTERS
+            .iter()
+            .position(|l| self.root_name().starts_with(l))
+            .and_then(|i| u8::try_from(i).ok())
+            .unwrap_or(0);
+        crate::chords::Spelled::of(letter, self.root % 12)
+    }
+
     /// The root as the key is written: "Db", "F#", "C#".
     fn root_name(self) -> &'static str {
         const MAJOR: [&str; 12] = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
@@ -158,13 +169,6 @@ impl Scale {
         let root = self.root % 12;
         let right = if root <= 6 { 60_u8 } else { 48 }.saturating_add(root);
         (right.saturating_sub(24), right)
-    }
-
-    /// Its I chord's name: "C major", "F# minor".
-    #[must_use]
-    pub fn tonic_chord_name(self) -> String {
-        let quality = if self.kind == Kind::Major { "major" } else { "minor" };
-        format!("{} {quality}", self.root_name())
     }
 
     /// Whether `keys` (MIDI keys) are the scale's I chord: its root, third and fifth, in any
@@ -1064,8 +1068,6 @@ mod tests {
         assert!(!c.is_tonic_chord(&[60, 64, 67, 71]), "Cmaj7");
         let a = scale(Kind::HarmonicMinor, 9);
         assert!(a.is_tonic_chord(&[57, 60, 64]));
-        assert_eq!(a.tonic_chord_name(), "A minor");
-        assert_eq!(scale(M, 6).tonic_chord_name(), "F# major");
     }
 
     #[test]

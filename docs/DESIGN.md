@@ -780,6 +780,38 @@ the keyboard shows no scale, and the scale and song controls are hidden.
   later lesson's notes while waiting, keeps that lesson done. The player can still change "Wait for me" or the tempo; a tempo
   set by hand stays until the trainer moves it.
 
+## Languages and note names
+
+- **The UI's text** is in Project Fluent files, `apps/onezan/i18n/<lang>.ftl` (English and
+  German), built into the binary (`include_str!`); nothing is fetched or machine-translated.
+  `i18n.rs` looks a message up by id with `tr!("id", var = value)`; ids are always literals.
+  Grammar that changes with a number or a word lives in the `.ftl` files (plurals; German minor
+  keys in lower case, "fis-Moll", from a `$lower` variable English does not use). Decimals go
+  in as text written the language's way (`i18n::dec`: "1,5" in German), because Fluent's number
+  options only pad and do not round. A missing message falls back to English, then to the id.
+- **Tests keep the languages whole**: every message in every file; every id the code uses
+  (the test scans the sources for `tr!(`) exists, with only variables the code passes, each
+  passed variable used by some language; no message unused; every message formats without
+  errors with numbers and text.
+- **The choice**: the profile's `language` ("en", "de"); missing, the system's
+  (`sys-locale`), else English. Applied at start, on a profile switch and at once from the
+  Options window. In tests the language and naming are per thread, so a test can switch them.
+- **Note names** (`names.rs`), a setting of their own (`note_names`): ABC (English: B, Bb, F#),
+  AHC (German: H, B, Fis, Es, As) or Do Re Mi (fixed do: Si, Sib, Fa#); missing, the
+  language's (English ABC, German AHC). Octaves stay numbers (C4, Fis4, Do4). Keys, scales,
+  chords ("H7/Dis", "H-Dominantseptakkord, 1. Umkehrung"), intervals, the sight-reading lessons
+  ("Rechte Hand, C-Lage"), layers and moves are all named there.
+- **The music crate gives values, not sentences**: spelled notes (`chords::Spelled`: letter
+  and alteration), a chord's root, kind, bass and inversion, the trainer's news (`News`) and line
+  summary (`Summary`), a step's additions (`Adds`), a lesson's five-finger position, the results
+  card's gauges by `Measure`, MIDI errors as `MidiError`. The English names it keeps
+  (`Scale::name`, `Hands::name`, `Item::id`, `Lesson::name`) are ids: the history and settings
+  store them, and a test checks that the English UI writes scales and lessons exactly as those
+  ids. It stays without the translation crates (build/check.sh's boundary).
+- **Not translated yet**: the device report's reasons (why an audio output, MIDI port or
+  plugin was picked: shown on hover and printed at start, partly from the engine crate), the
+  command line, window titles and the log.
+
 ## Saved between starts
 
 Everything is best effort: what is missing, damaged or no longer works gives way to the

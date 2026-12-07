@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::practice;
 use super::{Cx, Feature, Press, View};
+use crate::i18n::tr;
 use crate::waterfall;
 use onezan_music::free_play::Take;
 
@@ -27,13 +28,12 @@ impl Feature for FreePlay {
         "free"
     }
 
-    fn name(&self) -> &'static str {
-        "Free play"
+    fn name(&self) -> String {
+        tr!("free-name")
     }
 
-    fn hint(&self) -> &'static str {
-        "Just play: the notes rise from the keys, or are written on the staff, as you play. Nothing is \
-         judged or counted as practice"
+    fn hint(&self) -> String {
+        tr!("free-hint")
     }
 
     fn load(&mut self, saved: Option<&serde_json::Value>, old: &crate::settings::Settings) {
@@ -69,13 +69,13 @@ impl Feature for FreePlay {
 
     fn controls(&mut self, ui: &mut egui::Ui, _cx: &mut Cx<'_>) {
         if ui
-            .add_enabled(!self.take.is_empty(), egui::Button::new("Clear"))
-            .on_hover_text("Start again with nothing written")
+            .add_enabled(!self.take.is_empty(), egui::Button::new(tr!("free-clear")))
+            .on_hover_text(tr!("free-clear-hint"))
             .clicked()
         {
             self.take = Take::default();
         }
-        ui.label(egui::RichText::new("Nothing is judged. Space: the metronome").weak());
+        ui.label(egui::RichText::new(tr!("free-nothing-judged")).weak());
     }
 
     fn draw(&self, painter: &egui::Painter, area: egui::Rect, spans: &[(u8, f32, f32)], cx: &Cx<'_>) {
@@ -101,10 +101,10 @@ impl Feature for FreePlay {
         }
         if take.is_empty() {
             let text = match self.view {
-                View::Staff => "Play: each note or chord is written down as a quarter note",
-                View::Falling => "Play: the notes rise from the keys, at the metronome's tempo",
+                View::Staff => tr!("free-play-staff"),
+                View::Falling => tr!("free-play-falling"),
             };
-            practice::say(painter, area, self.view, text);
+            practice::say(painter, area, self.view, &text);
         }
     }
 

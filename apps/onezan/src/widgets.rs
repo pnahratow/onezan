@@ -90,10 +90,10 @@ pub fn star(ui: &mut egui::Ui, is_fav: bool) -> bool {
     let (text, tip) = if is_fav {
         (
             egui::RichText::new("★").color(crate::palette::of(ui.visuals().dark_mode).star),
-            "Remove from favorites",
+            crate::i18n::tr!("favorite-remove"),
         )
     } else {
-        (egui::RichText::new("☆").weak(), "Add to favorites")
+        (egui::RichText::new("☆").weak(), crate::i18n::tr!("favorite-add"))
     };
     ui.add(egui::Button::new(text).frame(false))
         .on_hover_text(tip)

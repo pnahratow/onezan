@@ -38,11 +38,11 @@ pub enum Activity {
 }
 
 impl Activity {
-    pub const fn describe(self) -> &'static str {
+    pub fn describe(self) -> String {
         match self {
-            Self::Scanning => "while it was scanned",
-            Self::Loading => "while it was loading",
-            Self::OpeningEditor => "while it opened its editor",
+            Self::Scanning => crate::i18n::tr!("activity-scanning"),
+            Self::Loading => crate::i18n::tr!("activity-loading"),
+            Self::OpeningEditor => crate::i18n::tr!("activity-editor"),
         }
     }
 }

@@ -85,12 +85,13 @@ fn median(values: &[f64]) -> Option<f64> {
 /// What the Options window says about a saved offset.
 pub fn describe(offset_ms: f64) -> String {
     let ms = offset_ms.abs().round();
-    if ms < 1.0 {
-        "Your notes arrive with the click: nothing to correct".to_owned()
+    let ms = format!("{ms:.0}");
+    if offset_ms.abs() < 0.5 {
+        crate::i18n::tr!("calibration-none")
     } else if offset_ms > 0.0 {
-        format!("Your notes arrive {ms:.0} ms after the click you hear: taken off when judging")
+        crate::i18n::tr!("calibration-late", ms = ms)
     } else {
-        format!("Your notes arrive {ms:.0} ms before the click you hear: added when judging")
+        crate::i18n::tr!("calibration-early", ms = ms)
     }
 }
 
