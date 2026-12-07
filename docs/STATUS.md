@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-06. Read this first when resuming.
 
+## Handoff (2026-12-07)
+
+The user's second session (6 Dec evening, after 702b166, fresh history; history file in the repo
+root, untracked) went through lesson 1: steps in 15 lines, the beat step in 7 (40 to 44 a
+minute), but skips took 115 lines (~19 min), held up by F after a 3rd alone. Early on rightly
+(F read as E 19 times), but from line 67 it was right 21 times in a row and the step still
+waited: old misses stayed in the count of 20, and D→F came in about a quarter of the lines.
+Changed: secure is 14 of the last 16 (was 18 of 20); a note leading into a move the step waits
+for is picked a little more (`LEAD_IN`; at line 77's state D→F in 46% of lines, was 34%). The
+replay alone (same lines) passes at line 128, not 130: the rest was speed, F after a 3rd at a
+median of 1.52 s against 1.5 s, so that part of the hold was fair. Next: the user plays lesson 2.
+
 ## Handoff (2026-12-06)
 
 The user played the first lesson with a real keyboard (on their own machine; never look for

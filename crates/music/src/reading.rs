@@ -32,13 +32,17 @@ use crate::song::{Note, Song};
 use std::collections::{HashMap, VecDeque};
 
 /// An item is secure when, over its last attempts (at least [`SECURE_MIN`], up to
-/// [`RECENT`]), the first key was right at least this often...
-pub const SECURE_RIGHT: f64 = 0.9;
+/// [`RECENT`]), the first key was right at least this often (14 of 16)...
+pub const SECURE_RIGHT: f64 = 14.0 / 16.0;
 /// ... and the median time to it (waiting) was at most this many seconds (Note Rush's four
 /// stars; research section 10.3).
 pub const SECURE_SECS: f64 = 1.5;
 pub const SECURE_MIN: usize = 6;
-pub const RECENT: usize = 20;
+/// Old mistakes leave the count after this many newer tries.
+///
+/// At 20 (and 90%), a player who had mixed up F and E early on got F right after a 3rd 21 times in a row and still waited about
+/// 60 lines for the early misses to drop out (seen 2026-12-06).
+pub const RECENT: usize = 16;
 
 /// Waiting, a note that took longer than this (in seconds) was a pause, not slow reading: it
 /// counts as right or wrong, but its time does not.
@@ -1121,6 +1125,22 @@ impl Trainer {
             .iter()
             .map(|&it| LAYERS.map(|layer| self.on_layer(it, layer).map_or(1.5, |s| s.need(now_ms))))
             .collect();
+        // What the step waits for, at the step itself: each note not yet secure on the layer the
+        // step is passed on, by how weak it is there.
+        let gate = if u == self.unlock() { Self::gate(u) } else { Vec::new() };
+        let waits: Vec<[f64; LAYERS.len()]> = items
+            .iter()
+            .map(|&it| {
+                LAYERS.map(|layer| {
+                    let waited = gate.contains(&(it, layer));
+                    let s = self.on_layer(it, layer);
+                    if !waited || s.is_some_and(Stats::secure) {
+                        return 0.0;
+                    }
+                    1.0 - s.map_or(0.0, Stats::strength)
+                })
+            })
+            .collect();
         // A note that is new now (barely tried) comes up at least twice.
         let new = items
             .iter()
@@ -1128,7 +1148,7 @@ impl Trainer {
             .filter(|_| u.notes > lesson.start.min(lesson.notes.len()) || u.lesson > 0);
         let mut chosen: Option<Vec<usize>> = None;
         for _ in 0..30 {
-            let line = generate(lesson, &items, &needs, u.moves, &mut self.rng);
+            let line = generate(lesson, &items, &needs, &waits, u.moves, &mut self.rng);
             let pitches: Vec<i32> = line
                 .iter()
                 .filter_map(|&i| items.get(i))
@@ -1144,7 +1164,7 @@ impl Trainer {
                 chosen = Some(line);
             }
         }
-        let line = chosen.unwrap_or_else(|| generate(lesson, &items, &needs, u.moves, &mut self.rng));
+        let line = chosen.unwrap_or_else(|| generate(lesson, &items, &needs, &waits, u.moves, &mut self.rng));
         let phrase_items: Vec<Item> = line.iter().filter_map(|&i| items.get(i).copied()).collect();
         self.recent
             .push_back(phrase_items.iter().map(|it| it.diatonic).collect());
@@ -1319,6 +1339,10 @@ const fn pick_weight(need: f64) -> f64 {
     need.mul_add(3.0, 1.0)
 }
 
+/// How much more a note is picked for leading into a weak move, against [`pick_weight`]'s 3:
+/// enough to bring the move up more often, not so much that lines circle round it.
+const LEAD_IN: f64 = 3.0;
+
 /// "steps", "skips", "4ths", "5ths".
 const fn moves_name(moves: u8) -> &'static str {
     match moves {
@@ -1359,7 +1383,14 @@ fn finger(lesson: &Lesson, diatonic: i32) -> Option<u8> {
 /// a leap, now and then the first bar's shape again a step away, ending on the key note. Items
 /// with more `needs` on a layer ([`Layer`], by index) come up more that way: as the first note,
 /// or after a move of that size.
-fn generate(lesson: &Lesson, items: &[Item], needs: &[[f64; LAYERS.len()]], moves: u8, rng: &mut Rng) -> Vec<usize> {
+fn generate(
+    lesson: &Lesson,
+    items: &[Item],
+    needs: &[[f64; LAYERS.len()]],
+    waits: &[[f64; LAYERS.len()]],
+    moves: u8,
+    rng: &mut Rng,
+) -> Vec<usize> {
     let max = i32::from(moves.max(1));
     let pos = |i: usize| items.get(i).map_or(0, |it| it.diatonic);
     let need = |i: usize, layer: Layer| needs.get(i).and_then(|n| n.get(layer.index())).copied().unwrap_or(1.0);
@@ -1378,6 +1409,21 @@ fn generate(lesson: &Lesson, items: &[Item], needs: &[[f64; LAYERS.len()]], move
         let left = u32::try_from(PHRASE.saturating_sub(1).saturating_sub(n)).unwrap_or(0);
         let reach = max.unsigned_abs().saturating_mul(left);
         tonic.is_none_or(|t| pos(i).abs_diff(pos(t)) <= reach)
+    };
+    // A note the step waits for after one move (F after a 3rd, from D) comes up that way only
+    // when the line happens to be on the note before. So a note that leads into such a move is
+    // picked a little more too: the move turns up more often in the course of a line, never as
+    // a drill the player would spot. (Steps come up plenty as it is.)
+    let lead_in = |i: usize| {
+        let ahead = (0..items.len())
+            .filter_map(|j| {
+                let size = pos(j).abs_diff(pos(i));
+                let layer = Layer::of_move(size);
+                (size <= max.unsigned_abs() && layer != Layer::Step)
+                    .then(|| waits.get(j).and_then(|w| w.get(layer.index())).copied().unwrap_or(0.0))
+            })
+            .fold(0.0, f64::max);
+        ahead.mul_add(LEAD_IN, 1.0)
     };
     let mut line = vec![start];
     let sequence = rng.unit() < 0.35;
@@ -1439,7 +1485,7 @@ fn generate(lesson: &Lesson, items: &[Item], needs: &[[f64; LAYERS.len()]], move
                 if run >= 4 && size > 0 && last_move.is_some_and(|m| (m > 0) == (step > 0)) {
                     w *= 0.2;
                 }
-                w * pick_weight(need(i, Layer::of_move(size)))
+                w * pick_weight(need(i, Layer::of_move(size))) * lead_in(i)
             })
             .collect();
         // Only notes from which the key note can still be reached in the notes left.
@@ -1987,6 +2033,33 @@ mod tests {
             assert_ne!(p, last);
             last = p;
         }
+    }
+
+    #[test]
+    fn a_move_the_step_waits_for_comes_up_more_but_not_every_line() {
+        // At skips in C position, only F after a 3rd still weak (seen 2026-12-06: it came from
+        // D in about a quarter of the lines, and the step waited on it for 50 lines).
+        let lesson = &LESSONS[0];
+        let items = Trainer::items(lesson, 5);
+        let needs = vec![[0.0; LAYERS.len()]; items.len()];
+        let share = |waits: &[[f64; LAYERS.len()]]| {
+            let mut rng = Rng::new(11);
+            let lines = 2000;
+            let with = (0..lines)
+                .filter(|_| {
+                    let line = generate(lesson, &items, &needs, waits, 2, &mut rng);
+                    line.windows(2).any(|w| w == [1, 3])
+                })
+                .count();
+            ratio(with, lines)
+        };
+        let mut waits = vec![[0.0; LAYERS.len()]; items.len()];
+        let before = share(&waits);
+        waits[3][Layer::Third.index()] = 0.4;
+        let after = share(&waits);
+        assert!(after > before * 1.25, "{before} -> {after}");
+        // A natural part of the lines, not a drill.
+        assert!(after < 0.6, "{before} -> {after}");
     }
 
     #[test]

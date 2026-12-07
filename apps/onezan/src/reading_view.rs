@@ -195,7 +195,7 @@ fn short_of(i: &ItemRow) -> Vec<String> {
     }
     if let Some(right) = i.right.filter(|r| *r < SECURE_RIGHT) {
         out.push(format!(
-            "{:.0}% right first time, needs {:.0}%",
+            "{:.0}% right first time, needs {:.1}%",
             right * 100.0,
             SECURE_RIGHT * 100.0
         ));
@@ -229,7 +229,7 @@ fn notes(ui: &mut Ui, id: &str, rows: &[&ItemRow]) {
             ui,
             "Right",
             format!(
-                "First key right (waiting) or on time (playing along); secure needs {:.0}%",
+                "First key right (waiting) or on time (playing along); secure needs {:.1}%",
                 SECURE_RIGHT * 100.0
             ),
         );
@@ -411,7 +411,7 @@ fn rules(ui: &mut Ui) {
     for line in [
         format!(
             "A note is secure when, over its last {RECENT} tries (at least {SECURE_MIN}), the first key was right \
-             {:.0}% of the time and the median time to it was {SECURE_SECS:.1} s or less. Played along, on time \
+             {:.1}% of the time and the median time to it was {SECURE_SECS:.1} s or less. Played along, on time \
              counts as right and fast enough.",
             SECURE_RIGHT * 100.0
         ),

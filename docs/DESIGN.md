@@ -706,10 +706,10 @@ the keyboard shows no scale, and the scale and song controls are hidden.
   which note it is, and as a first note there is nothing to go by (the user's point,
   2026-12-06: secure after steps is not secure; seen in the history too, 98% right after a step,
   84% as a first note). The layer is worked out from the order of a phrase's attempts, so the
-  history needs nothing new. Each note on each layer keeps its last 20 attempts (`Stats`): first
+  history needs nothing new. Each note on each layer keeps its last 16 attempts (`Stats`): first
   key right or not, and the time to it (waiting) or whether on time (playing along); a wait over
-  10 s is a pause, its time left out. Secure: at least 6 attempts, 90% right, median time at
-  most 1.5 s (no times, played along: on time is fast enough). The strength bar is right share ×
+  10 s is a pause, its time left out. Secure: at least 6 attempts, 14 of the last 16 right
+  (87.5%), median time at most 1.5 s (no times, played along: on time is fast enough). The strength bar is right share ×
   speed × attempts-so-far (up to 6); how much an item needs practice is one minus that, plus
   0.5 when it is due.
 - **What a step is passed on** (`Trainer::gate`): every note of the step secure on the layer
@@ -731,7 +731,13 @@ the keyboard shows no scale, and the scale and song controls are hidden.
   music's upper left. Weak and due notes are picked more, by layer: the next note is weighted by
   how much it needs practice on the layer the move to it would be (a note weak after a 3rd comes
   after a 3rd more), the first note by its first-note layer (mostly the key note or its chord,
-  other notes a quarter as often). A note just come in appears at least twice
+  other notes a quarter as often). A move the step still waits for (F after a 3rd, from D)
+  comes up only when the line is on the note before, so a note leading into one is picked a
+  little more too (`LEAD_IN`; at the step itself only, not after a step): seen 2026-12-06, D→F
+  came in about a quarter of the lines and the skips step waited on it for 50 lines; now about
+  half while it is weak, fading as it gets stronger, so it stays part of ordinary lines and
+  never turns into a drill (the user's point: secure in any context, without the player
+  noticing "ah, we are doing this now"). A note just come in appears at least twice
   until it has three attempts. In a five-finger position lesson the first note shows its finger
   (as exam tests print it) until that note is secure; the rest follow from the position, which
   the music's upper left names (`Lesson::hand_position`). Beyond one position, no fingering.
