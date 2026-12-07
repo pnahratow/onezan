@@ -615,7 +615,12 @@ impl App {
                 let section = |label| session.and_then(|s| s.section(label));
                 let none = tr!("bar-none");
                 let short = |label| section(label).map_or(none.as_str(), |s: &Section| s.short.as_str());
-                let r = toggle(ui, instruments, tr!("bar-instrument", name = shorten(short("plugin"))));
+                // The built-in piano by its name in the UI's language (the report keeps the id).
+                let instrument = match short("plugin") {
+                    n if n == crate::piano::NAME => tr!("piano-name"),
+                    n => n.to_owned(),
+                };
+                let r = toggle(ui, instruments, tr!("bar-instrument", name = shorten(&instrument)));
                 if let Some(s) = section("plugin") {
                     r.on_hover_text(tr!("bar-instrument-hint", about = explain(s)));
                 }

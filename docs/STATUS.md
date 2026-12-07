@@ -7,8 +7,8 @@ Last updated: 2026-12-06. Read this first when resuming.
 The user asked for i18n: English and German now (Russian later), Fluent, and note naming as a
 setting of its own (ABC, AHC, Do Re Mi). Done: see DESIGN.md "Languages and note names". The
 whole UI is in both languages except what that section lists as not translated yet. Still to
-do: a look at the German UI in the running app (longer texts in narrow places), the user's
-review of the German wording, docs/QA.md items for switching language and note names.
+do: the user's review of the German wording, and the hand checks in docs/QA.md ("German, and
+note names"); the main window and Options were seen in German, sight reading not yet.
 
 ## Handoff (2026-12-07)
 

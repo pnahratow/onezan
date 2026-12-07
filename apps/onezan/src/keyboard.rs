@@ -54,9 +54,10 @@ const BLACK_METER: Color32 = Color32::from_rgb(96, 165, 250);
 const EDGE: Color32 = Color32::from_rgb(70, 70, 76);
 const LABEL: Color32 = Color32::from_rgb(130, 130, 136);
 
-/// The name of a C key, "C4" for middle C (60).
+/// The name of a C key, "C4" for middle C (60) ("Do4" named Do Re Mi).
 fn octave_name(key: u8) -> String {
-    format!("C{}", i32::from(key / 12).saturating_sub(1))
+    let c = onezan_music::chords::Spelled { letter: 0, alter: 0 };
+    crate::names::note_at(c, i32::from(key / 12).saturating_sub(1))
 }
 
 /// `n` as f32, for layout maths (counts here are small).

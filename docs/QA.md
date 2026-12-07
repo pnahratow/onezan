@@ -9,6 +9,24 @@ still has to be done for 0.3.0, even for checks done here.
 
 ## Owed
 
+### German, and note names (branch `polish-0.3`, 2026-12-07)
+
+Seen on Linux (Hyprland, 765 points wide) with `LANG=de_DE.UTF-8`: the main window and Options
+in German, nothing cut off; "Automatisch: Deutsch" and "Automatisch: C D E F G A H …" in the
+new Language section; the built-in piano as "Eingebautes Klavier". Owed:
+
+- Sight reading in German: the strip, banners ("Neue Note: Fis4"), the lesson card, the
+  progress window (long hover texts, the rules); the Do Re Mi naming there ("Sol4").
+- Scales and songs: the scales window's columns and "Sauber bei", the results card's gauges, a
+  song's key menu ("fis-Moll (aus der Datei)").
+- Switching language and note names in Options: everything changes at once, and stays after a
+  restart; a second profile keeps its own choice.
+- The chord line with a real keyboard: "H7/Dis", "H-Dominantseptakkord, 1. Umkehrung"; B flat as
+  "B", B as "H".
+- A narrow window (the smallest size) in German: the bar and the controls row.
+- On Windows: the system language picked up (German Windows), umlauts in the window.
+- The German wording itself (the user's review).
+
 ### Profiles (branch `polish-0.3`, 2026-12-05)
 
 Seen on Linux (Hyprland) with throwaway config and data folders holding a copy of an existing
