@@ -1,7 +1,9 @@
 #!/bin/sh
 # Packages the Linux release binary (from build/linux-release.sh) two ways:
-#   target/linux-package/onezan-VERSION-COMMIT-linux-x64.tar.gz   the binary, README, licences
-#   target/linux-package/onezan-VERSION-COMMIT-x86_64.AppImage    one file, with icon and menu entry
+#   target/linux-package/onezan-VERSION-linux-x64.tar.gz   the binary, README, licences
+#   target/linux-package/onezan-VERSION-x86_64.AppImage    one file, with icon and menu entry
+# VERSION is git describe's: the last tag, and past it the commits since and the commit
+# (0.2.0-39-g0cfdc85); "-dirty" with uncommitted changes. The AppImage carries it too.
 # Downloads appimagetool and the AppImage runtime (pinned versions, checked by SHA-256) into
 # target/appimage-tools/ the first time. Needs curl and sha256sum; no FUSE (appimagetool runs
 # extracted).
@@ -11,15 +13,14 @@ cd "$(dirname "$0")/.."
 bin=target/linux-release/release/onezan
 [ -x "$bin" ] || { echo "no $bin: run build/linux-release.sh first" >&2; exit 1; }
 
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-commit=$(git rev-parse --short HEAD)
-git diff --quiet HEAD || commit="$commit-dirty"
+# Without a tag in reach, just the commit.
+version=$(git describe --tags --dirty --always | sed 's/^v//')
 out=target/linux-package
 rm -rf "$out"
 mkdir -p "$out"
 
 # The tarball.
-name="onezan-$version-$commit-linux-x64"
+name="onezan-$version-linux-x64"
 mkdir -p "$out/$name"
 strip -o "$out/$name/onezan" "$bin"
 # The GPL asks for the licence to travel with the program; the OFL the same for Bravura.
@@ -59,8 +60,8 @@ cp README.md LICENSE "$app/usr/share/doc/onezan/"
 cp assets/fonts/OFL.txt "$app/usr/share/doc/onezan/Bravura-OFL.txt"
 ln -s usr/bin/onezan "$app/AppRun"
 
-image="$out/onezan-$version-$commit-x86_64.AppImage"
-ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tools/appimagetool" --no-appstream \
+image="$out/onezan-$version-x86_64.AppImage"
+ARCH=x86_64 VERSION="$version" APPIMAGE_EXTRACT_AND_RUN=1 "$tools/appimagetool" --no-appstream \
   --runtime-file "$tools/runtime-x86_64" "$app" "$image"
 rm -rf "$app" "$out/$name"
 

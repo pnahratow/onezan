@@ -62,7 +62,8 @@ Then package it as a tarball (binary, README, licences) and an AppImage (with th
 entry from `assets/icon/` and `build/linux/onezan.desktop`):
 
 ```sh
-build/linux-package.sh [DIR]   # -> target/linux-package/onezan-VERSION-COMMIT-{linux-x64.tar.gz,x86_64.AppImage}
+build/linux-package.sh [DIR]   # -> target/linux-package/onezan-VERSION-{linux-x64.tar.gz,x86_64.AppImage}
+                               #    VERSION: git describe, e.g. 0.2.0-39-g0cfdc85 (commits since v0.2.0)
 ```
 
 It downloads appimagetool and the AppImage runtime (pinned versions, checked by SHA-256) into
