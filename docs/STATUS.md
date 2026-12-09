@@ -1,6 +1,15 @@
 # onezan: status
 
-Last updated: 2026-12-06. Read this first when resuming.
+Last updated: 2026-12-09. Read this first when resuming.
+
+## Handoff (2026-12-09): practise one hand
+
+The user asked to be surer about the hands in Learn a song, to practise one hand with Wait for
+me. Done: a "Practise:" menu (both, right, left; `Song::only`) and one-track MIDI files split
+note by note (`crates/music/src/hands.rs`) instead of at middle C; parts per channel of each
+track, instrument names read, three parts or more by pitch. DESIGN.md has how; QA.md the hand
+checks. Next if the guess still goes wrong in real files: MusicXML import (it says each note's
+staff, often its finger), and a way to swap a part's hand by hand.
 
 ## Handoff (2026-12-07, later): languages
 

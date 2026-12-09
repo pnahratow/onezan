@@ -76,6 +76,8 @@ crates/music/           onezan-music: the music as plain values (no window, devi
                         minute); starts at 60 when the scale or exercise changes; stars
   reading.rs            the sight-reading trainer: lessons, phrases, what to read next
   free_play.rs          free play written down as a song (Take)
+  hands.rs              which hand plays each note of a part holding both (a one-track MIDI
+                        file): followed through the notes, not split at middle C
 apps/onezan/            no command (or `gui`): the window; CLI: list [--all] | midi |
                         play [PLUGIN] [--midi PORT] [--demo] | render [PLUGIN]
   main.rs               command line, play, render
@@ -596,9 +598,19 @@ says "Open a song"; opening or dropping a MIDI file switches to it.
 - **MIDI files** (`Song::from_midi`, the `midly` crate, MIT/Apache, without its rayon feature):
   every channel but drums; beats from the file's ticks (a quarter note is a beat); tempo changes
   are not followed, and the first tempo becomes the metronome's when a song is opened. Hands: a
-  part per track (per channel in a one-track file); track names (left/LH/bass, right/RH/treble/
-  melody) decide, else the highest part is the right hand; one part splits at middle C. No
-  fingers for songs.
+  part per channel of each track; the names (track and instrument: left/LH/bass/links, right/RH/
+  treble/melody/rechts) decide, else each part goes to the hand of the highest or the lowest
+  part, whichever its average pitch is nearer. One part holding both hands is split note by note
+  (`hands.rs`): the notes struck together are divided between the hands, costed by reach (an
+  octave easily, a tenth at most, five fingers), how far each hand moves (the left hand's leaps
+  cost less), playing while holding, the hands crossing, the tune on top and the bass below, and
+  a little each hand's usual place; a beam search keeps the 24 cheapest readings, so a choice
+  that costs later loses. Tested on hand-made cases (a tune dipping under middle C, a bass line
+  climbing over it, a waltz); 20,000 notes take about 0.2 s. No fingers for songs.
+- **Practise one hand** (`Song::only`; the song row's "Practise:" menu, saved as `hand`): both
+  hands, or the right or the left alone. The other hand's notes are drawn faint (falling and on
+  the staff), are not waited for, missed or scored, and the app plays them through the
+  instrument whether or not Play the notes is on. Changing it stops the run.
 - **Play along** (default): Start (or Space in this view) switches the metronome on, counts in four
   beats, and the notes reach the line on the clicks. The metronome publishes its beat position
   from the audio callback (`Metronome::beat_now`, a sequence lock; the block is heard about one

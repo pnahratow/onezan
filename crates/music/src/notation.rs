@@ -347,6 +347,7 @@ mod tests {
             breaks: Vec::new(),
             endless: false,
             grand: false,
+            only: None,
             keys: Vec::new(),
         }
     }

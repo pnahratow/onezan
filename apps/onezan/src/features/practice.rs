@@ -112,15 +112,21 @@ impl Practice {
         false
     }
 
-    /// Plays the notes the run passed since the last frame (when the app plays them): the ones
-    /// ending first, so a repeated key sounds again.
+    /// Plays the notes the run passed since the last frame, when the app plays them (all of
+    /// them, or the hand not practised): the ones ending first, so a repeated key sounds again.
     fn play_notes(&mut self, cx: &mut Cx<'_>) {
         let beat = self.live().map(Run::beat);
         let last = std::mem::replace(&mut self.last_beat, beat);
-        let (Some(run), Some(now), Some(from), true) = (&self.run, beat, last, self.play) else {
+        let (Some(run), Some(now), Some(from)) = (&self.run, beat, last) else {
             return;
         };
-        let (starts, ends) = run.song.between(from, now);
+        let (all, only) = (self.play, run.song.only);
+        if !all && only.is_none() {
+            return;
+        }
+        let (starts, ends) = run
+            .song
+            .between(from, now, |n| all || only.is_some_and(|h| h != n.hand));
         for key in ends {
             if let Some(i) = self.sounding.iter().position(|&(k, _)| k == key) {
                 self.sounding.swap_remove(i);

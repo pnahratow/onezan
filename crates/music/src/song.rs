@@ -85,6 +85,9 @@ pub struct Song {
     pub endless: bool,
     /// Both staves, even while only one hand has notes (free play: the other may come in).
     pub grand: bool,
+    /// The hand practised, `None`: both. The other hand's notes are not waited for or judged:
+    /// they go by (and the app may play them).
+    pub only: Option<Hand>,
 }
 
 /// A key as a MIDI file gives it: its signature's sharps (positive) or flats (negative), and
@@ -200,15 +203,17 @@ impl Song {
             breaks: Vec::new(),
             endless: false,
             grand: false,
+            only: None,
             keys: Vec::new(),
         }
     }
 
     /// Reads a Standard MIDI File. Every channel but the drums (10) counts. Hands: a file with
-    /// a track per hand (as notation programs write piano music) gets them from the track names
-    /// ("left", "LH", "bass", ...) or else from the pitch, the higher track the right hand; with
-    /// one part, notes from middle C up are the right hand's. Tempo changes are not followed:
-    /// the notes stay on their beats, and the first tempo is the song's.
+    /// a part per hand (a track or a channel each, as notation programs write piano music) gets
+    /// them from the parts' names ("left", "LH", "bass", ...) or else from the pitch, each part
+    /// the hand of the highest or the lowest part, whichever it is closer to; with one part,
+    /// the hands are followed through the notes ([`crate::hands::split`]). Tempo changes are not
+    /// followed: the notes stay on their beats, and the first tempo is the song's.
     ///
     /// # Errors
     ///
@@ -225,9 +230,8 @@ impl Song {
         let mut tempo: Option<u32> = None;
         // The first key signature.
         let mut key: Option<Key> = None;
-        // Per part: (track or channel, notes); a part is a track, or a channel in a one-track file.
-        let mut parts: BTreeMap<usize, Part> = BTreeMap::new();
-        let one_track = smf.tracks.len() == 1;
+        // Per part: the notes of a channel of a track.
+        let mut parts: BTreeMap<(usize, u8), Part> = BTreeMap::new();
         for (t, track) in smf.tracks.iter().enumerate() {
             // u32 ticks: 4e9 is far beyond any song.
             let mut tick: u32 = 0;
@@ -244,8 +248,11 @@ impl Song {
                     TrackEventKind::Meta(MetaMessage::KeySignature(sharps, minor)) => {
                         key.get_or_insert(Key { sharps, minor });
                     }
-                    TrackEventKind::Meta(MetaMessage::TrackName(n)) => {
-                        name_of_track = String::from_utf8_lossy(n).into_owned();
+                    TrackEventKind::Meta(MetaMessage::TrackName(n) | MetaMessage::InstrumentName(n)) => {
+                        if !name_of_track.is_empty() {
+                            name_of_track.push(' ');
+                        }
+                        name_of_track.push_str(&String::from_utf8_lossy(n));
                     }
                     TrackEventKind::Midi { channel, message } => {
                         let ch = channel.as_int();
@@ -260,8 +267,7 @@ impl Song {
                         if let Some(i) = open.iter().position(|(c, n)| *c == ch && n.key == key) {
                             // A note on for a sounding key ends it first.
                             let (_, note) = open.swap_remove(i);
-                            let id = if one_track { usize::from(ch) } else { t };
-                            let p = parts.entry(id).or_default();
+                            let p = parts.entry((t, ch)).or_default();
                             if p.name.is_empty() {
                                 p.name.clone_from(&name_of_track);
                             }
@@ -288,7 +294,7 @@ impl Song {
         if parts.is_empty() {
             return Err(MidiError::NoNotes);
         }
-        let hands = assign_hands(&parts);
+        let hands = hands_of(&parts);
         let signature = key.map(|k| k.sharps);
         let first = parts
             .iter()
@@ -299,10 +305,10 @@ impl Song {
         let mut notes: Vec<Note> = parts
             .iter()
             .zip(hands)
-            .flat_map(|(p, hand)| {
-                p.notes.iter().map(move |n| Note {
+            .flat_map(|(p, hands)| {
+                p.notes.iter().zip(hands).map(move |(n, hand)| Note {
                     key: n.key,
-                    hand: hand.unwrap_or(if n.key >= 60 { Hand::Right } else { Hand::Left }),
+                    hand,
                     finger: None,
                     velocity: n.velocity,
                     letter: crate::chords::letter_of(n.key % 12, signature),
@@ -367,18 +373,18 @@ impl Song {
     /// The notes that start, and those that end, after `from` and up to `to` (beats): what to
     /// play as the song moves on. Each as (key, velocity).
     #[must_use]
-    pub fn between(&self, from: f64, to: f64) -> (Vec<(u8, u8)>, Vec<u8>) {
+    pub fn between(&self, from: f64, to: f64, keep: impl Fn(&Note) -> bool) -> (Vec<(u8, u8)>, Vec<u8>) {
         let within = |b: f64| from < b && b <= to;
         let starts = self
             .notes
             .iter()
-            .filter(|n| within(n.beat))
+            .filter(|n| keep(n) && within(n.beat))
             .map(|n| (n.key, n.velocity))
             .collect();
         let ends = self
             .notes
             .iter()
-            .filter(|n| within(n.beat + n.len))
+            .filter(|n| keep(n) && within(n.beat + n.len))
             .map(|n| n.key)
             .collect();
         (starts, ends)
@@ -442,15 +448,42 @@ pub fn exercise_name(s: Scale, exercise: Exercise) -> String {
     format!("{}, {}, {octaves}{per_beat}", s.name(), exercise.hands.name())
 }
 
-/// The notes of one track (or channel) of a MIDI file.
+/// The hand of each note of each part: the part's ([`assign_hands`]), or for a part holding
+/// both, followed through its notes.
+fn hands_of(parts: &[Part]) -> Vec<Vec<Hand>> {
+    assign_hands(parts)
+        .into_iter()
+        .zip(parts)
+        .map(|(hand, p)| {
+            hand.map_or_else(
+                || {
+                    let notes: Vec<crate::hands::Struck> = p
+                        .notes
+                        .iter()
+                        .map(|n| crate::hands::Struck {
+                            key: n.key,
+                            beat: n.beat,
+                            len: n.len,
+                        })
+                        .collect();
+                    crate::hands::split(&notes)
+                },
+                |h| vec![h; p.notes.len()],
+            )
+        })
+        .collect()
+}
+
+/// The notes of one channel of a track of a MIDI file, and the track's name.
 #[derive(Default)]
 struct Part {
     name: String,
     notes: Vec<Played>,
 }
 
-/// Which hand plays each part: by its name, else the highest part the right hand and the
-/// others the left; `None` (split at middle C) when there is only one part.
+/// Which hand plays each part: by its name, else the hand of the highest or the lowest part,
+/// whichever it is closer to in pitch; `None` (both, each note its own hand) when there is only
+/// one part.
 fn assign_hands(parts: &[Part]) -> Vec<Option<Hand>> {
     let named = |p: &Part| {
         let n = p.name.to_lowercase();
@@ -473,15 +506,16 @@ fn assign_hands(parts: &[Part]) -> Vec<Option<Hand>> {
         let sum: f64 = p.notes.iter().map(|n| f64::from(n.key)).sum();
         sum / f64::from(u32::try_from(p.notes.len().max(1)).unwrap_or(u32::MAX))
     };
-    let highest = parts
-        .iter()
-        .enumerate()
-        .max_by(|(_, a), (_, b)| mean(a).total_cmp(&mean(b)))
-        .map(|(i, _)| i);
+    let means: Vec<f64> = parts.iter().map(mean).collect();
+    let high = means.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let low = means.iter().copied().fold(f64::INFINITY, f64::min);
     parts
         .iter()
-        .enumerate()
-        .map(|(i, p)| named(p).or_else(|| Some(if Some(i) == highest { Hand::Right } else { Hand::Left })))
+        .zip(&means)
+        .map(|(p, &m)| {
+            // Ties (the same middle) to the right hand: the highest part is the right hand's.
+            named(p).or(Some(if high - m <= m - low { Hand::Right } else { Hand::Left }))
+        })
         .collect()
 }
 
@@ -758,7 +792,7 @@ impl Run {
         if !self.wait {
             return;
         }
-        let next = self.status.iter().position(|s| *s == Status::Coming);
+        let next = self.next_note();
         match (next, self.next_since) {
             (Some(i), Some((j, _))) if i == j => {}
             (Some(i), _) => self.next_since = Some((i, time)),
@@ -775,7 +809,16 @@ impl Run {
     /// The note that is next to play (waiting) or the first not yet judged.
     #[must_use]
     pub fn next_note(&self) -> Option<usize> {
-        self.status.iter().position(|s| *s == Status::Coming)
+        (0..self.status.len()).find(|&i| self.status(i) == Status::Coming && self.yours(i))
+    }
+
+    /// Whether note `i` is the player's: in the hand practised ([`Song::only`]).
+    #[must_use]
+    pub fn yours(&self, i: usize) -> bool {
+        self.song
+            .notes
+            .get(i)
+            .is_some_and(|n| self.song.only.is_none_or(|h| h == n.hand))
     }
 
     #[must_use]
@@ -788,13 +831,12 @@ impl Run {
         self.status.get(i).copied().unwrap_or(Status::Coming)
     }
 
-    /// Notes played on time, and all notes.
+    /// The player's notes played on time, and all the player's notes.
     #[must_use]
     pub fn score(&self) -> (usize, usize) {
-        (
-            self.status.iter().filter(|&&s| s == Status::Hit).count(),
-            self.status.len(),
-        )
+        let yours: Vec<usize> = (0..self.status.len()).filter(|&i| self.yours(i)).collect();
+        let hit = yours.iter().filter(|&&i| self.status(i) == Status::Hit).count();
+        (hit, yours.len())
     }
 
     /// How even the notes played so far were.
@@ -852,7 +894,9 @@ impl Run {
                 if n.beat >= self.beat - late {
                     break;
                 }
+                let yours = self.song.only.is_none_or(|h| h == n.hand);
                 if let Some(s) = self.status.get_mut(i)
+                    && yours
                     && *s == Status::Coming
                 {
                     *s = Status::Missed;
@@ -880,14 +924,9 @@ impl Run {
             .collect()
     }
 
-    /// The beat of the first note not yet played (waiting).
+    /// The beat of the player's first note not yet played (waiting).
     fn next_step(&self) -> Option<f64> {
-        self.song
-            .notes
-            .iter()
-            .zip(&self.status)
-            .find(|(_, s)| **s == Status::Coming)
-            .map(|(n, _)| n.beat)
+        self.next_note().and_then(|i| self.song.notes.get(i)).map(|n| n.beat)
     }
 
     /// `key` was struck `ago` beats before now (MIDI arrives between frames), as hard as
@@ -900,11 +939,15 @@ impl Run {
         let found = if self.wait {
             // A note of the next chord (the notes starting together), from a beat before it.
             next.filter(|&step| self.ahead || beat >= step - 1.0).and_then(|step| {
-                self.song
-                    .notes
-                    .iter()
-                    .zip(&self.status)
-                    .position(|(n, s)| *s == Status::Coming && n.key == key && (n.beat - step).abs() < 0.05)
+                (0..self.status.len()).find(|&i| {
+                    self.yours(i)
+                        && self.status(i) == Status::Coming
+                        && self
+                            .song
+                            .notes
+                            .get(i)
+                            .is_some_and(|n| n.key == key && (n.beat - step).abs() < 0.05)
+                })
             })
         } else {
             let w = window(bpm, self.song.per_beat);
@@ -913,7 +956,9 @@ impl Run {
                 .iter()
                 .zip(&self.status)
                 .enumerate()
-                .filter(|(_, (n, s))| **s == Status::Coming && n.key == key && (n.beat - beat).abs() <= w)
+                .filter(|&(i, (n, s))| {
+                    *s == Status::Coming && self.yours(i) && n.key == key && (n.beat - beat).abs() <= w
+                })
                 .min_by(|(_, (a, _)), (_, (b, _))| (a.beat - beat).abs().total_cmp(&(b.beat - beat).abs()))
                 .map(|(i, _)| i)
         };
@@ -1066,14 +1111,14 @@ mod tests {
     fn the_notes_to_play_as_the_song_moves_on() {
         let s = c_major();
         // Beat 0: both hands start; nothing ends.
-        let (starts, ends) = s.between(-0.5, 0.0);
+        let (starts, ends) = s.between(-0.5, 0.0, |_| true);
         assert_eq!(starts, [(48, 80), (60, 80)]);
         assert_eq!(ends, [0u8; 0], "nothing ends");
         // Beat 1: the first notes end as the next ones start.
-        let (starts, ends) = s.between(0.9, 1.0);
+        let (starts, ends) = s.between(0.9, 1.0, |_| true);
         assert_eq!(starts, [(50, 80), (62, 80)]);
         assert_eq!(ends, [48, 60]);
-        assert_eq!(s.between(0.2, 0.8), (Vec::new(), Vec::new()));
+        assert_eq!(s.between(0.2, 0.8, |_| true), (Vec::new(), Vec::new()));
     }
 
     #[test]
@@ -1175,6 +1220,51 @@ mod tests {
             [Some(Hand::Right), Some(Hand::Left)]
         );
         assert_eq!(assign_hands(&[p("Piano", 40)]), [None]);
+        // A tune, its chords and a bass: the chords go with the tune, nearer in pitch.
+        assert_eq!(
+            assign_hands(&[p("Melody", 72), p("Strings", 62), p("Bass", 40)]),
+            [Some(Hand::Right), Some(Hand::Right), Some(Hand::Left)]
+        );
+        assert_eq!(
+            assign_hands(&[p("Voice", 72), p("Guitar", 55), p("Contrabass", 40)]),
+            [Some(Hand::Right), Some(Hand::Left), Some(Hand::Left)]
+        );
+    }
+
+    #[test]
+    fn one_part_follows_the_hands_not_middle_c() {
+        // C3 held two beats under E4, then B3: the tune stepping below middle C.
+        let track = [
+            0x00, 0x90, 48, 80, 0x00, 0x90, 64, 80, // C3 and E4
+            0x83, 0x60, 0x80, 64, 0, 0x00, 0x90, 59, 80, // a beat on: E4 off, B3 on
+            0x83, 0x60, 0x80, 48, 0, 0x00, 0x80, 59, 0, // C3 and B3 off
+            0x00, 0xFF, 0x2F, 0x00,
+        ];
+        let s = Song::from_midi(&midi_file(&track), "t").unwrap();
+        let hands: Vec<(u8, Hand)> = s.notes.iter().map(|n| (n.key, n.hand)).collect();
+        assert_eq!(hands, [(48, Hand::Left), (64, Hand::Right), (59, Hand::Right)]);
+    }
+
+    #[test]
+    fn a_track_with_a_channel_per_hand_is_two_parts() {
+        // Format 1: a tempo track, then one track named "Piano" with the right hand on channel
+        // 1 and the left hand on channel 2, both around middle C.
+        let tempo = [0x00, 0xFF, 0x51, 0x03, 0x09, 0x27, 0xC0, 0x00, 0xFF, 0x2F, 0x00];
+        let piano = [
+            0x00, 0xFF, 0x03, 0x05, b'P', b'i', b'a', b'n', b'o', // its name
+            0x00, 0x90, 62, 80, 0x00, 0x91, 59, 80, // D4 (channel 1), B3 (channel 2)
+            0x83, 0x60, 0x80, 62, 0, 0x00, 0x81, 59, 0, //
+            0x00, 0xFF, 0x2F, 0x00,
+        ];
+        let mut f = b"MThd\0\0\0\x06\0\x01\0\x02\x01\xE0".to_vec();
+        for t in [&tempo[..], &piano[..]] {
+            f.extend_from_slice(b"MTrk");
+            f.extend_from_slice(&u32::try_from(t.len()).unwrap().to_be_bytes());
+            f.extend_from_slice(t);
+        }
+        let s = Song::from_midi(&f, "t").unwrap();
+        let hands: Vec<(u8, Hand)> = s.notes.iter().map(|n| (n.key, n.hand)).collect();
+        assert_eq!(hands, [(59, Hand::Left), (62, Hand::Right)]);
     }
 
     #[test]
@@ -1210,6 +1300,41 @@ mod tests {
         assert!((r.beat() - 0.5).abs() < 1e-9, "on again");
         assert!(r.press(62, None, 0.0, 60.0, 0.0), "the next chord, played early");
         assert_eq!(r.best_streak, 3);
+    }
+
+    #[test]
+    fn practising_one_hand_waits_for_that_hand_only() {
+        let mut song = c_major();
+        song.only = Some(Hand::Right);
+        let mut r = Run::new(song, true);
+        r.advance(None, 10.0, 60.0);
+        assert!(r.beat().abs() < 1e-9, "stops at the right hand's first note");
+        assert!(
+            !r.press(48, None, 0.0, 60.0, 0.0),
+            "the left hand's C3 is not the player's"
+        );
+        assert!(r.press(60, None, 0.0, 60.0, 0.0));
+        r.advance(None, 10.0, 60.0);
+        assert!((r.beat() - 1.0).abs() < 1e-9, "on to D4 without the left hand's C3");
+        assert_eq!(r.score(), (1, 29), "the right hand's notes only");
+        assert_eq!(r.status(0), Status::Coming, "the left hand's note just goes by");
+    }
+
+    #[test]
+    fn playing_along_with_one_hand_misses_none_of_the_other() {
+        let mut song = c_major();
+        song.only = Some(Hand::Left);
+        let mut r = Run::new(song, false);
+        r.advance(Some(0.0), 0.0, 60.0);
+        r.advance(Some(4.0), 0.0, 60.0);
+        assert!(!r.press(60, None, 0.0, 60.0, 0.0), "middle C is the right hand's");
+        assert!(r.press(48, None, 0.0, 60.0, 0.0));
+        r.advance(Some(7.0), 0.0, 60.0);
+        let missed: Vec<Hand> = (0..r.song.notes.len())
+            .filter(|&i| r.status(i) == Status::Missed)
+            .map(|i| r.song.notes[i].hand)
+            .collect();
+        assert_eq!(missed, [Hand::Left, Hand::Left], "D3 and E3; none of the right hand's");
     }
 
     #[test]

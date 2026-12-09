@@ -9,6 +9,23 @@ still has to be done for 0.3.0, even for checks done here.
 
 ## Owed
 
+### Practise one hand, and hands followed in one-track files (branch `polish-0.3`, 2026-12-09)
+
+Unit-tested only (splitter cases, waiting and play-along with one hand). Owed, with a real
+keyboard:
+
+- Learn a song, a two-track piano MIDI file: Practise: right hand. The left hand's notes are
+  faint, falling and on the staff; with Wait for me, the song stops only for the right hand and
+  goes on after its notes alone; the app plays the left hand as the song passes it. Score
+  counts the right hand's notes only. Same for the left hand.
+- Playing along (no waiting) with one hand: none of the other hand's notes turn grey as missed.
+- Switching the menu mid-run stops the run; the choice survives a restart and opening another
+  song.
+- A one-track MIDI file (a recording, or a simple arrangement): the falling notes' colours
+  (right blue, left orange) look right where a tune dips under middle C or the bass climbs over
+  it. Note any file that splits badly (to turn into a test case).
+- Opening a long piece (a few thousand notes) takes no noticeable time.
+
 ### The screen stays on while playing (branch `polish-0.3`, 2026-12-07)
 
 Seen on the dev VM (no hypridle there): a MIDI note makes onezan ask for the inhibit; the VM has

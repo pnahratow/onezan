@@ -1623,6 +1623,7 @@ pub fn song_of(phrases: &[Phrase]) -> Song {
         keys,
         endless: true,
         grand: false,
+        only: None,
     }
 }
 

@@ -4,6 +4,7 @@
 //!
 //! - `fingering`: scales, the hand and finger for each note, from published sources.
 //! - `chords`: naming the keys held, and fingering a chord.
+//! - `hands`: which hand plays each note, for music that does not say.
 //! - `song`: a song in beats (from a scale or a MIDI file) and a play through it ([`song::Run`]),
 //!   judged in time with the metronome or waiting for each note.
 //! - `notation`: how a song is written: clefs, accidentals, ledger lines.
@@ -14,6 +15,7 @@
 pub mod chords;
 pub mod fingering;
 pub mod free_play;
+pub mod hands;
 pub mod ladder;
 pub mod notation;
 pub mod reading;

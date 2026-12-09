@@ -11,6 +11,22 @@ use onezan_music::song::{FLASH_SECS, Run, Song, Status};
 /// How many seconds of music the area shows above the keys.
 const SECONDS_SHOWN: f64 = 3.0;
 
+/// The colour of `n`'s hand: faint in the hand not practised, going by.
+fn hand_colour(song: &Song, n: &onezan_music::song::Note) -> Color32 {
+    let colour = match n.hand {
+        Hand::Left => LEFT_HAND,
+        Hand::Right => RIGHT_HAND,
+    };
+    if song.only.is_some_and(|h| h != n.hand) {
+        colour.gamma_multiply(OTHER_HAND)
+    } else {
+        colour
+    }
+}
+
+/// How strongly the hand not practised ([`Song::only`]) is drawn, its notes and on the staff.
+pub const OTHER_HAND: f32 = 0.3;
+
 /// Draws `song` falling into `area` at the song's `beat`, over the key columns `spans` (from
 /// [`crate::keyboard::key_spans`]); the keys are just below the area's bottom edge. `run` gives
 /// each note's status; `time` (the window's clock, seconds) fades the flashes. `rising` turns
@@ -75,10 +91,7 @@ pub fn draw(
             pos2(left + pad, start.min(end) + 1.0),
             pos2(right - pad, start.max(end) - 1.0),
         );
-        let hand = match n.hand {
-            Hand::Left => LEFT_HAND,
-            Hand::Right => RIGHT_HAND,
-        };
+        let hand = hand_colour(song, n);
         let base = if is_black(n.key) {
             hand.lerp_to_gamma(Color32::BLACK, 0.3)
         } else {

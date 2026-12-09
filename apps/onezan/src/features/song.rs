@@ -13,7 +13,7 @@ use super::practice::{self, Practice, Stage};
 use super::{Cx, Feature, Press, View};
 use crate::i18n::tr;
 use crate::names;
-use onezan_music::fingering::{Exercise, Preview};
+use onezan_music::fingering::{Exercise, Hand, Preview};
 use onezan_music::song::{Key, MidiError, Run, Song};
 
 #[derive(Default)]
@@ -31,6 +31,8 @@ pub struct SongFeature {
     /// The key the file gives, and the one its notes suggest, for the choice.
     file_key: Option<Key>,
     guessed: Option<Key>,
+    /// The hand practised (`None`: both): the other is not waited for, and the app plays it.
+    hand: Option<Hand>,
     practice: Practice,
     view: View,
     bpm: u32,
@@ -54,6 +56,9 @@ struct Saved {
     /// "guess", or a key's name ("Bb major"); none: the file's key, else the guess.
     #[serde(skip_serializing_if = "Option::is_none")]
     key: Option<String>,
+    /// The hand practised: "right" or "left"; none: both.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hand: Option<String>,
 }
 
 /// Which key a song is written in.
@@ -109,7 +114,13 @@ impl Feature for SongFeature {
             silent: old.notes_silent,
             show_key: false,
             key: None,
+            hand: None,
         });
+        self.hand = match s.hand.as_deref() {
+            Some("right") => Some(Hand::Right),
+            Some("left") => Some(Hand::Left),
+            _ => None,
+        };
         if let Some(path) = s.path {
             match read_song(&path) {
                 Ok(song) => {
@@ -138,6 +149,13 @@ impl Feature for SongFeature {
             silent: self.practice.silent,
             show_key: self.show_key,
             key: self.key.saved(),
+            hand: self.hand.map(|h| {
+                match h {
+                    Hand::Right => "right",
+                    Hand::Left => "left",
+                }
+                .to_owned()
+            }),
         })
     }
 
@@ -168,6 +186,12 @@ impl Feature for SongFeature {
             if let Some(choice) = self.key_menu(ui, shown) {
                 self.key = choice;
                 self.write_key();
+            }
+            if self.hand_menu(ui) {
+                self.practice.stop(cx);
+                if let Some((song, _)) = &mut self.song {
+                    song.only = self.hand;
+                }
             }
             if shown.is_some() {
                 crate::widgets::toggle(ui, &mut self.show_key, tr!("song-fingering"))
@@ -284,7 +308,8 @@ impl Feature for SongFeature {
 
 impl SongFeature {
     /// Shows `song`, written in the key `choice` gives.
-    fn take_song(&mut self, song: Song, path: PathBuf, choice: KeyChoice) {
+    fn take_song(&mut self, mut song: Song, path: PathBuf, choice: KeyChoice) {
+        song.only = self.hand;
         self.file_key = song.key;
         self.guessed = song.guess_key();
         self.key = choice;
@@ -302,6 +327,26 @@ impl SongFeature {
         if let Some((song, _)) = &mut self.song {
             song.set_key(key);
         }
+    }
+
+    /// The hands menu: both, or one to practise. Returns whether the choice changed.
+    fn hand_menu(&mut self, ui: &mut egui::Ui) -> bool {
+        let name = |h: Option<Hand>| match h {
+            None => tr!("hands-together"),
+            Some(Hand::Right) => tr!("hands-right"),
+            Some(Hand::Left) => tr!("hands-left"),
+        };
+        let before = self.hand;
+        egui::ComboBox::from_id_salt("song hands")
+            .selected_text(tr!("song-hands", hands = name(self.hand)))
+            .show_ui(ui, |ui| {
+                for h in [None, Some(Hand::Right), Some(Hand::Left)] {
+                    ui.selectable_value(&mut self.hand, h, name(h));
+                }
+            })
+            .response
+            .on_hover_text(tr!("song-hands-hint"));
+        self.hand != before
     }
 
     /// The key menu: the file's key, the guess, or any key. Returns the choice made.

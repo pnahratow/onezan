@@ -147,6 +147,7 @@ fn song(notes: Vec<Note>) -> Song {
         keys: Vec::new(),
         endless: true,
         grand: true,
+        only: None,
     }
 }
 

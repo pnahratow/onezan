@@ -618,9 +618,16 @@ fn draw_system(
             Status::Hit => colours.hit,
             Status::Missed => colours.missed,
         };
+        // The hand not practised: faint, going by.
+        let (colour, ink) = if page.song.only.is_some_and(|hand| hand != n.hand) {
+            let faint = crate::waterfall::OTHER_HAND;
+            (colours.ink.gamma_multiply(faint), colours.ink.gamma_multiply(faint))
+        } else {
+            (colour, colours.ink)
+        };
         let clef_from = (h.clef_change && changes.iter().any(|&c| (c - n.beat).abs() < 1e-6))
             .then(|| ((n.beat / BEATS_PER_BAR).fract().abs() < 1e-6).then(|| bar_x(n.beat)));
-        draw_note(p, page, sys, changes, n, h, clef_from, colour, colours.ink);
+        draw_note(p, page, sys, changes, n, h, clef_from, colour, ink);
     }
 }
 
