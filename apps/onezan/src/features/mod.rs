@@ -64,7 +64,8 @@ pub struct Press {
     pub key: u8,
     /// How hard (`None`: with the mouse).
     pub velocity: Option<u8>,
-    /// How long ago, in beats at the tempo of the moment (less the calibrated delay).
+    /// How long ago it arrived, in beats at the tempo of the moment (the calibrated delay is
+    /// not taken off: see [`Cx::key_delay_secs`]).
     pub ago: f64,
 }
 
@@ -83,6 +84,9 @@ pub struct Cx<'a> {
     pub time: f64,
     /// The metronome's tempo.
     pub bpm: f64,
+    /// How late the player's keys arrive after the click heard, in seconds (negative: early):
+    /// the timing calibration, for judging timing against the metronome.
+    pub key_delay_secs: f64,
     /// The feature is in sight (not behind the instrument's editor).
     pub shown: bool,
 }

@@ -90,6 +90,7 @@ impl Practice {
         let mut stopped = false;
         if let Some(run) = self.run.as_mut().filter(|r| !r.finished()) {
             run.ahead = ahead;
+            run.delay_secs = cx.key_delay_secs;
             let m = cx.metronome.as_ref();
             stopped = !run.wait && m.is_some_and(|m| !m.is_on());
             run.look(cx.time);

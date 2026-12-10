@@ -557,6 +557,10 @@ pub struct Run {
     pub ahead: bool,
     /// Keys struck in the run, right or wrong.
     pub presses: usize,
+    /// How late the player's keys arrive after the click heard, in seconds (negative: early):
+    /// the timing calibration. Taken off every key's time when judging play-along, and the
+    /// time a note may still be played waits for it.
+    pub delay_secs: f64,
 }
 
 /// Waiting: the first key played for a note while it was the next to play, and how long after
@@ -728,6 +732,7 @@ impl Run {
             next_since: None,
             ahead: false,
             presses: 0,
+            delay_secs: 0.0,
         }
     }
 
@@ -889,7 +894,9 @@ impl Run {
             // started on it (a chord played on a click counts it as "one").
             let origin = *self.origin.get_or_insert_with(|| first_count(m) + COUNT_IN);
             self.beat = m - origin;
-            let late = window(bpm, self.song.per_beat);
+            // A key struck now counts as played at `self.beat - delay`: a note is missed once
+            // that is past its window.
+            let late = window(bpm, self.song.per_beat) + self.delay_secs * bpm / 60.0;
             for (i, n) in self.song.notes.iter().enumerate() {
                 if n.beat >= self.beat - late {
                     break;
@@ -929,11 +936,16 @@ impl Run {
         self.next_note().and_then(|i| self.song.notes.get(i)).map(|n| n.beat)
     }
 
-    /// `key` was struck `ago` beats before now (MIDI arrives between frames), as hard as
-    /// `velocity` (`None`: the mouse); `time`: the window's clock, for the flash. Returns
-    /// whether it played a note.
+    /// `key` arrived `ago` beats before now (MIDI arrives between frames), as hard as
+    /// `velocity` (`None`: the mouse); `time`: the window's clock, for the flash. A key's time
+    /// is taken as [`Run::delay_secs`] before it arrived; the mouse's as it is. Returns whether
+    /// it played a note.
     pub fn press(&mut self, key: u8, velocity: Option<u8>, ago: f64, bpm: f64, time: f64) -> bool {
-        let beat = if self.wait { self.beat } else { self.beat - ago.max(0.0) };
+        let delay_secs = if velocity.is_some() { self.delay_secs } else { 0.0 };
+        // How long before now it counts as played, in beats. Not clamped at zero: keys that
+        // arrive early (a negative delay) count as played a little after they arrived.
+        let ago = ago.max(0.0) + delay_secs * bpm / 60.0;
+        let beat = if self.wait { self.beat } else { self.beat - ago };
         self.presses = self.presses.saturating_add(1);
         let next = if self.wait { self.next_step() } else { None };
         let found = if self.wait {
@@ -986,7 +998,7 @@ impl Run {
             && let Some((i, since)) = self.next_since
             && !self.attempts.iter().any(|a| a.note == i)
         {
-            let ago_secs = if bpm > 0.0 { ago.max(0.0) * 60.0 / bpm } else { 0.0 };
+            let ago_secs = if bpm > 0.0 { ago * 60.0 / bpm } else { 0.0 };
             self.attempts.push(Attempt {
                 note: i,
                 key,
@@ -1510,6 +1522,59 @@ mod tests {
             (Measure::HandsApart, "20"),
         ];
         assert_eq!(gauges, want.map(|(m, v)| (m, v.to_owned())));
+    }
+
+    /// Plays C major's first `beats` beats along at 60 BPM (a beat is a second) with keys that
+    /// arrive `arrive` seconds after their beat, each seen by a frame 5 ms after it arrived,
+    /// calibrated to `delay` seconds. Returns the run.
+    fn played_along(arrive: f64, delay: f64, beats: usize) -> Run {
+        let bpm = 60.0;
+        let mut r = Run::new(c_major(), false);
+        r.delay_secs = delay;
+        let (left, right) = (r_notes(&r, Hand::Left), r_notes(&r, Hand::Right));
+        r.advance(Some(0.0), 0.0, bpm);
+        for beat in 0..beats {
+            let b = f64::from(u32::try_from(beat).unwrap());
+            let now = b + arrive + 0.005;
+            r.advance(Some(now + COUNT_IN), 0.0, bpm);
+            r.press(left[beat], Some(80), 0.005, bpm, 0.0);
+            r.press(right[beat], Some(80), 0.005, bpm, 0.0);
+        }
+        r
+    }
+
+    #[test]
+    fn keys_calibrated_as_early_are_judged_that_much_later() {
+        // Keys that arrive 38 ms early, from a player whose keys arrive 38 ms early: on time.
+        let e = played_along(-0.038, -0.038, 4).evenness();
+        assert_eq!(e.played, 8);
+        assert!(e.lean_ms.unwrap().abs() < 0.5, "{e:?}");
+        // Not calibrated: 38 ms early.
+        let e = played_along(-0.038, 0.0, 4).evenness();
+        assert!((e.lean_ms.unwrap() + 38.0).abs() < 0.5, "{e:?}");
+    }
+
+    #[test]
+    fn keys_calibrated_as_late_are_judged_that_much_earlier_and_still_count() {
+        // 200 ms late is past the window (150 ms at 60 BPM): missed, unless the keys are known
+        // to arrive 100 ms late, when the notes are 100 ms late and count.
+        let r = played_along(0.2, 0.0, 4);
+        assert_eq!(r.evenness().played, 0);
+        let e = played_along(0.2, 0.1, 4).evenness();
+        assert_eq!(e.played, 8);
+        assert!((e.lean_ms.unwrap() - 100.0).abs() < 0.5, "{e:?}");
+    }
+
+    #[test]
+    fn the_mouse_is_not_calibrated() {
+        let mut r = Run::new(c_major(), false);
+        r.delay_secs = 0.1;
+        let key = r_notes(&r, Hand::Right)[0];
+        r.advance(Some(0.0), 0.0, 60.0);
+        r.advance(Some(COUNT_IN), 0.0, 60.0);
+        assert!(r.press(key, None, 0.0, 60.0, 0.0));
+        let offset = r.hits[0].offset_ms.unwrap();
+        assert!(offset.abs() < 1e-6, "{offset}");
     }
 
     #[test]

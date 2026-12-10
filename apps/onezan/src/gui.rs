@@ -1245,6 +1245,7 @@ impl App {
             held,
             time: ctx.input(|i| i.time),
             bpm,
+            key_delay_secs: self.timing_offset_ms / 1000.0,
             shown: !self.editing,
         };
         f(self.features.active.as_mut(), &mut cx)
@@ -1428,7 +1429,7 @@ impl App {
     }
 
     /// The feature's frame: the keys struck since the last one (the keyboard's with when they
-    /// arrived, to the millisecond, less the calibrated delay; the mouse's now).
+    /// arrived, to the millisecond; the mouse's now). The calibrated delay goes in [`Cx`].
     fn tick(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         let struck = self.keys.take_presses();
@@ -1440,13 +1441,13 @@ impl App {
             self.calibrate(&struck, now, ctx);
             return;
         }
-        let (bpm, offset) = (self.bpm(), self.timing_offset_ms / 1000.0);
+        let bpm = self.bpm();
         let mut presses: Vec<Press> = struck
             .into_iter()
             .map(|p| Press {
                 key: p.key,
                 velocity: Some(p.velocity),
-                ago: (now.saturating_duration_since(p.at).as_secs_f64() + offset) * bpm / 60.0,
+                ago: now.saturating_duration_since(p.at).as_secs_f64() * bpm / 60.0,
             })
             .collect();
         if let Some(key) = self.mouse_key.filter(|&k| mouse != Some(k)) {
