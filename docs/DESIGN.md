@@ -906,11 +906,14 @@ made on purpose; the startup report's plugin line says what happened.
 - **Buttons**: every button has a lighter fill and a visible border (brighter on hover, darker
   pressed).
 - **On/off switches** have one look, `widgets::toggle` (no checkboxes, not egui's frameless
-  `toggle_value`): a button with a box at its start, ticked and the button filled while on. A
-  highlighted button alone did not show its state (the user, 2026-12-10). The bar's Instrument,
-  Options and metronome, Scale and Progress (they open windows), Wait for me, Play the notes,
-  Click, Fingering. A choice of a few, side by side, is `widgets::segmented` (the view, the scales'
-  order); of many, a menu.
+  `toggle_value`): a button filled in a strong blue while on (`Palette::switch_on`). The user,
+  2026-12-10: egui's selected fill did not show the state, and a tick box inside the button
+  looked ugly. The metronome, Wait for me, Play the notes, Click, Fingering.
+- **Buttons that open a window** are not switches (the user, 2026-12-10): Instrument, Options,
+  Scale, Progress are plain buttons (`widgets::window_button`); a click opens the window, or
+  brings it to the front when open. The window's own close button closes it.
+- A choice of a few, side by side, is `widgets::segmented` (the view, the scales' order); of
+  many, a menu.
 
 ## Windows: a GUI program
 

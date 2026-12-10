@@ -20,11 +20,13 @@ pub fn window(title: &str) -> egui::ViewportBuilder {
     }
 }
 
-/// An on/off switch: the one look for every on/off control in onezan (no checkboxes). A button
-/// with a box at its start, ticked and the button filled while on, so it looks like a button
-/// and its state reads at a glance. Flips `on` when clicked.
+/// An on/off switch: the one look for every on/off control in onezan (no checkboxes, not
+/// egui's frameless `toggle_value`). A button, filled in a strong colour while on, so its
+/// state reads at a glance. Flips `on` when clicked. Not for a button that opens a window
+/// ([`window_button`]).
 pub fn toggle<'a>(ui: &mut egui::Ui, on: &mut bool, content: impl egui::IntoAtoms<'a>) -> egui::Response {
-    let mut r = switch(ui, *on, content).response;
+    let (layout, _) = switch(ui, *on, content);
+    let mut r = layout.response;
     if r.clicked() {
         *on = !*on;
         r.mark_changed();
@@ -33,36 +35,51 @@ pub fn toggle<'a>(ui: &mut egui::Ui, on: &mut bool, content: impl egui::IntoAtom
 }
 
 /// A [`toggle`] showing `on`, kept elsewhere: the caller switches it when clicked. Returns the
-/// layout, for content drawn into an [`egui::Atom::custom`].
-pub fn switch<'a>(ui: &mut egui::Ui, on: bool, content: impl egui::IntoAtoms<'a>) -> egui::AtomLayoutResponse {
-    let tick_id = egui::Id::new("onezan toggle tick");
-    let size = ui.spacing().icon_width;
-    let mut atoms = egui::Atoms::new(content);
-    atoms.push_left(egui::Atom::custom(tick_id, egui::Vec2::splat(size)));
-    let r = egui::Button::new(atoms).selected(on).atom_ui(ui);
-    if let Some(rect) = r.rect(tick_id) {
-        let visuals = ui.style().interact_selectable(&r.response, on);
-        tick_box(ui.painter(), rect, on, visuals.fg_stroke.color, visuals.weak_bg_fill);
-    }
-    r
+/// layout, for content drawn into an [`egui::Atom::custom`], and the colour to draw it in.
+pub fn switch<'a>(
+    ui: &mut egui::Ui,
+    on: bool,
+    content: impl egui::IntoAtoms<'a>,
+) -> (egui::AtomLayoutResponse, egui::Color32) {
+    let pal = crate::palette::of(ui.visuals().dark_mode);
+    ui.scope(|ui| {
+        let button = egui::Button::new(content);
+        let button = if on {
+            ui.visuals_mut().override_text_color = Some(pal.switch_on_text);
+            button
+                .fill(pal.switch_on)
+                .stroke(egui::Stroke::new(1.0, pal.switch_on_edge))
+        } else {
+            button
+        };
+        let r = button.atom_ui(ui);
+        let ink = if on {
+            pal.switch_on_text
+        } else {
+            ui.style().interact(&r.response).fg_stroke.color
+        };
+        (r, ink)
+    })
+    .inner
 }
 
-/// The box of a [`toggle`]: an outline when off; filled in the text's colour, with a tick in
-/// the button's, when on.
-fn tick_box(painter: &egui::Painter, rect: egui::Rect, on: bool, ink: egui::Color32, paper: egui::Color32) {
-    let rect = rect.shrink(1.0);
-    let corner = rect.height() * 0.2;
-    if on {
-        painter.rect_filled(rect, corner, ink);
-        let at = |x: f32, y: f32| rect.lerp_inside(egui::vec2(x, y));
-        let stroke = egui::Stroke::new((rect.height() * 0.16).max(1.5), paper);
-        painter.add(egui::Shape::line(
-            vec![at(0.22, 0.52), at(0.42, 0.72), at(0.78, 0.3)],
-            stroke,
-        ));
-    } else {
-        painter.rect_stroke(rect, corner, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+/// A button that opens the window `viewport` (shown while `open`), or brings it to the front
+/// when it is open already.
+pub fn window_button(
+    ui: &mut egui::Ui,
+    open: &mut bool,
+    viewport: &str,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    let r = ui.button(text);
+    if r.clicked() {
+        if *open {
+            ui.ctx()
+                .send_viewport_cmd_to(egui::ViewportId::from_hash_of(viewport), egui::ViewportCommand::Focus);
+        }
+        *open = true;
     }
+    r
 }
 
 /// A row of controls, all centred on one line. Use it for every row of controls.

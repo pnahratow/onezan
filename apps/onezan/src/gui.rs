@@ -16,7 +16,7 @@ use crate::progress::Recorder;
 use crate::session::{Options, Remembered, Section, Session, port_name};
 use crate::settings::{Files, MetronomeSettings, Settings};
 use crate::tips::{self, Tip};
-use crate::widgets::{star, toggle, toggle_favorite, window};
+use crate::widgets::{star, toggle_favorite, window, window_button};
 use anyhow::{Result, anyhow, bail};
 use egui::{Color32, RichText};
 use onezan_engine::metronome::{MAX_BPM, MIN_BPM};
@@ -625,7 +625,8 @@ impl App {
                     n if n == crate::piano::NAME => tr!("piano-name"),
                     n => n.to_owned(),
                 };
-                let r = toggle(ui, instruments, tr!("bar-instrument", name = shorten(&instrument)));
+                let text = tr!("bar-instrument", name = shorten(&instrument));
+                let r = window_button(ui, instruments, "instruments", text);
                 if let Some(s) = section("plugin") {
                     r.on_hover_text(tr!("bar-instrument-hint", about = explain(s)));
                 }
@@ -670,7 +671,7 @@ impl App {
                     profile_pick = profile_menu(ui, p);
                     ui.separator();
                 }
-                toggle(ui, options, tr!("bar-options")).on_hover_text(tr!("bar-options-hint"));
+                window_button(ui, options, "options", tr!("bar-options")).on_hover_text(tr!("bar-options-hint"));
                 if let Some(m) = &metronome {
                     ui.separator();
                     metronome_controls(ui, m, tap);
@@ -1813,15 +1814,12 @@ fn metronome_controls(ui: &mut egui::Ui, m: &Metronome, tap: &mut TapTempo) {
     }
     let on = m.is_on();
     let icon_id = egui::Id::new("metronome icon");
-    let icon = egui::Atom::custom(
-        icon_id,
-        egui::Vec2::splat(ui.text_style_height(&egui::TextStyle::Button)),
-    );
-    let layout = crate::widgets::switch(ui, on, icon);
+    let h = ui.text_style_height(&egui::TextStyle::Button);
+    let icon = egui::Atom::custom(icon_id, egui::vec2(h * 1.4, h));
+    let (layout, colour) = crate::widgets::switch(ui, on, icon);
     let r = layout.response.clone().on_hover_text(tr!("metronome-switch-hint"));
     if let Some(rect) = layout.rect(icon_id) {
-        let colour = ui.style().interact_selectable(&r, on).fg_stroke.color;
-        // Drawn over the button's height, as before it had a box beside it.
+        // As tall as the button: a line of text is too small for it.
         metronome_icon(ui.painter(), rect.expand(ui.spacing().button_padding.y), colour);
     }
     if r.clicked() {

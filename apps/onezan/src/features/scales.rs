@@ -178,7 +178,7 @@ impl Feature for Scales {
             Preview::Scale(s) => names::scale(s),
             Preview::Off => tr!("scales-none"),
         };
-        crate::widgets::toggle(ui, &mut self.window, tr!("scales-button", scale = shown))
+        crate::widgets::window_button(ui, &mut self.window, "scales", tr!("scales-button", scale = shown))
             .on_hover_text(tr!("scales-button-hint"));
         if self.preview == Preview::Off {
             return;

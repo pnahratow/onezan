@@ -196,7 +196,7 @@ impl Feature for SightReading {
     }
 
     fn controls(&mut self, ui: &mut egui::Ui, _cx: &mut Cx<'_>) {
-        crate::widgets::toggle(ui, &mut self.window, tr!("reading-progress"))
+        crate::widgets::window_button(ui, &mut self.window, "reading", tr!("reading-progress"))
             .on_hover_text(tr!("reading-progress-hint"));
     }
 

@@ -34,6 +34,10 @@ pub struct Palette {
     /// The results card over the music, and its edge.
     pub card: Color32,
     pub card_edge: Color32,
+    /// A switch that is on ([`crate::widgets::toggle`]): its fill, edge and text.
+    pub switch_on: Color32,
+    pub switch_on_edge: Color32,
+    pub switch_on_text: Color32,
     pub star: Color32,
 }
 
@@ -54,6 +58,9 @@ pub const DARK: Palette = Palette {
     bad: Color32::from_rgb(239, 68, 68),
     card: Color32::from_rgba_premultiplied(13, 13, 18, 238),
     card_edge: Color32::from_gray(70),
+    switch_on: Color32::from_rgb(37, 99, 200),
+    switch_on_edge: Color32::from_rgb(96, 150, 240),
+    switch_on_text: Color32::WHITE,
     star: Color32::from_rgb(250, 204, 21),
 };
 
@@ -74,6 +81,9 @@ pub const LIGHT: Palette = Palette {
     bad: Color32::from_rgb(185, 28, 28),
     card: Color32::from_rgba_premultiplied(236, 231, 220, 244),
     card_edge: Color32::from_rgb(200, 190, 174),
+    switch_on: Color32::from_rgb(46, 96, 178),
+    switch_on_edge: Color32::from_rgb(29, 62, 128),
+    switch_on_text: Color32::from_rgb(250, 247, 240),
     star: Color32::from_rgb(202, 138, 4),
 };
 
