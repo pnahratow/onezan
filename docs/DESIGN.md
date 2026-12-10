@@ -617,14 +617,14 @@ says "Open a song"; opening or dropping a MIDI file switches to it.
   block after the callback), so drawing follows the clicks, not a UI timer. A note counts when
   played within 0.15 s of its beat (at most 0.45 beat); late ones turn grey. Score and streak in
   the strip, a summary at the end.
-- **Click on or off**: with a song open, its row's "Click" checkbox says whether the metronome
+- **Click on or off**: with a song open, its row's "Click" switch says whether the metronome
   is heard while playing along: it keeps the time either way. Unheard, it keeps the time
   (`Metronome::set_silent`: the beat still counts), only while a run plays along; elsewhere the
   click is never silenced. Saved as the song's `silent`. Set before the run switches the
   metronome on, or its first click sounded (found by recording). Checked by recording: clicks on
-  every beat with it, silence without. (History: first this checkbox; then the user wanted the
+  every beat with it, silence without. (History: first this switch; then the user wanted the
   bar's metronome button to switch the click in the notes view; on 2026-12-02 the user chose one
-  meaning for that button, so the checkbox is back.)
+  meaning for that button, so the switch is back.)
 - **The scale belongs to Learn scales** (the user's call, 2026-12-02, reversing the earlier "the
   scale is not part of the notes view": the bar's Scale button showed its fingering in every
   feature, and the exercise's hands and octaves changed it unseen). The Scale button and the
@@ -649,7 +649,7 @@ says "Open a song"; opening or dropping a MIDI file switches to it.
   shown on the keys as any scale chosen in the bar; it is lit while that scale is selected, and
   a click then clears the scale.
 - **Wait for me**: no metronome; the notes stop at the line until the chord there is played.
-- **Play the notes** (a checkbox, like "Wait for me"; off by default, saved as `play_notes`; for fun, the point is to hear what you
+- **Play the notes** (a switch, like "Wait for me"; off by default, saved as `play_notes`; for fun, the point is to hear what you
   play): the app plays the falling notes through the instrument as they reach the line (channel 0,
   the file's velocity; scales at 80), and the keyboard shows them pressed. Sent from the frame
   loop, so within a frame of the beat, not sample-exact. Not judged as the user's playing; stopped
@@ -904,8 +904,13 @@ made on purpose; the startup report's plugin line says what happened.
   A star per row marks favorites: they are listed first, under "Favorites", and kept in the
   feature's settings as `favorites` (by name). Re-reads the history every 3 s while open.
 - **Buttons**: every button has a lighter fill and a visible border (brighter on hover, darker
-  pressed); toggles (Metronome, Scale, Options, the order) are real buttons that stay highlighted
-  while on (`toggle` in `gui.rs`), not egui's frameless `toggle_value`.
+  pressed).
+- **On/off switches** have one look, `widgets::toggle` (no checkboxes, not egui's frameless
+  `toggle_value`): a button with a box at its start, ticked and the button filled while on. A
+  highlighted button alone did not show its state (the user, 2026-12-10). The bar's Instrument,
+  Options and metronome, Scale and Progress (they open windows), Wait for me, Play the notes,
+  Click, Fingering. A choice of a few, side by side, is `widgets::segmented` (the view, the scales'
+  order); of many, a menu.
 
 ## Windows: a GUI program
 

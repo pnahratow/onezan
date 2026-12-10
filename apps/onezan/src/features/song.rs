@@ -198,10 +198,9 @@ impl Feature for SongFeature {
                     .on_hover_text(tr!("song-fingering-hint"));
             }
             let mut heard = !self.practice.silent;
-            if ui
-                .checkbox(&mut heard, tr!("song-click"))
+            if crate::widgets::toggle(ui, &mut heard, tr!("song-click"))
                 .on_hover_text(tr!("song-click-hint"))
-                .changed()
+                .clicked()
             {
                 self.practice.silent = !heard;
             }

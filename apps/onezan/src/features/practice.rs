@@ -159,25 +159,18 @@ impl Practice {
 
     /// Wait for me, and Play the notes.
     pub fn switches(&mut self, ui: &mut egui::Ui, cx: &mut Cx<'_>) {
-        let mut wait = self.wait;
-        if ui
-            .checkbox(&mut wait, tr!("practice-wait"))
+        if crate::widgets::toggle(ui, &mut self.wait, tr!("practice-wait"))
             .on_hover_text(tr!("practice-wait-hint"))
-            .changed()
+            .clicked()
         {
-            self.wait = wait;
             self.stop(cx);
         }
-        let mut play = self.play;
-        if ui
-            .checkbox(&mut play, tr!("practice-play"))
+        if crate::widgets::toggle(ui, &mut self.play, tr!("practice-play"))
             .on_hover_text(tr!("practice-play-hint"))
-            .changed()
+            .clicked()
+            && !self.play
         {
-            self.play = play;
-            if !play {
-                self.release_notes(cx);
-            }
+            self.release_notes(cx);
         }
     }
 

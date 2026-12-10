@@ -354,11 +354,9 @@ impl Scales {
             egui::CentralPanel::default().show(ui, |ui| {
                 crate::widgets::row(ui, |ui| {
                     ui.label(tr!("scales-order"));
-                    for o in ScaleOrder::ALL {
-                        if ui.add(egui::Button::new(o.name()).selected(*order == o)).clicked() {
-                            *order = o;
-                        }
-                    }
+                    let names = ScaleOrder::ALL.map(|o| (o, o.name()));
+                    let options = names.each_ref().map(|(o, name)| (*o, name.as_str(), ""));
+                    crate::widgets::segmented(ui, order, &options);
                 });
                 ui.add_space(4.0);
                 crate::widgets::row(ui, |ui| {

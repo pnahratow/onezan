@@ -20,14 +20,49 @@ pub fn window(title: &str) -> egui::ViewportBuilder {
     }
 }
 
-/// A button that stays pressed while `on` (egui's `toggle_value` has no frame until hovered,
-/// so it does not look like a button).
-pub fn toggle(ui: &mut egui::Ui, on: &mut bool, text: impl Into<egui::WidgetText>) -> egui::Response {
-    let r = ui.add(egui::Button::new(text).selected(*on));
+/// An on/off switch: the one look for every on/off control in onezan (no checkboxes). A button
+/// with a box at its start, ticked and the button filled while on, so it looks like a button
+/// and its state reads at a glance. Flips `on` when clicked.
+pub fn toggle<'a>(ui: &mut egui::Ui, on: &mut bool, content: impl egui::IntoAtoms<'a>) -> egui::Response {
+    let mut r = switch(ui, *on, content).response;
     if r.clicked() {
         *on = !*on;
+        r.mark_changed();
     }
     r
+}
+
+/// A [`toggle`] showing `on`, kept elsewhere: the caller switches it when clicked. Returns the
+/// layout, for content drawn into an [`egui::Atom::custom`].
+pub fn switch<'a>(ui: &mut egui::Ui, on: bool, content: impl egui::IntoAtoms<'a>) -> egui::AtomLayoutResponse {
+    let tick_id = egui::Id::new("onezan toggle tick");
+    let size = ui.spacing().icon_width;
+    let mut atoms = egui::Atoms::new(content);
+    atoms.push_left(egui::Atom::custom(tick_id, egui::Vec2::splat(size)));
+    let r = egui::Button::new(atoms).selected(on).atom_ui(ui);
+    if let Some(rect) = r.rect(tick_id) {
+        let visuals = ui.style().interact_selectable(&r.response, on);
+        tick_box(ui.painter(), rect, on, visuals.fg_stroke.color, visuals.weak_bg_fill);
+    }
+    r
+}
+
+/// The box of a [`toggle`]: an outline when off; filled in the text's colour, with a tick in
+/// the button's, when on.
+fn tick_box(painter: &egui::Painter, rect: egui::Rect, on: bool, ink: egui::Color32, paper: egui::Color32) {
+    let rect = rect.shrink(1.0);
+    let corner = rect.height() * 0.2;
+    if on {
+        painter.rect_filled(rect, corner, ink);
+        let at = |x: f32, y: f32| rect.lerp_inside(egui::vec2(x, y));
+        let stroke = egui::Stroke::new((rect.height() * 0.16).max(1.5), paper);
+        painter.add(egui::Shape::line(
+            vec![at(0.22, 0.52), at(0.42, 0.72), at(0.78, 0.3)],
+            stroke,
+        ));
+    } else {
+        painter.rect_stroke(rect, corner, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+    }
 }
 
 /// A row of controls, all centred on one line. Use it for every row of controls.
@@ -60,7 +95,7 @@ fn button_height(ui: &egui::Ui) -> f32 {
 
 /// One choice of several, as a single outlined control with the chosen part filled, so the
 /// options read as alternatives and not as separate buttons. Each option is its value, label
-/// and hover text.
+/// and hover text (empty: none).
 ///
 /// The outline is drawn on the buttons' edge, not around them: the control stays as tall as a
 /// button, so a row it is in stays centred (egui places some controls, such as a combo box, at
@@ -71,7 +106,9 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options:
         for &(option, label, tip) in options {
             let chosen = *value == option;
             let button = egui::Button::new(label).selected(chosen).frame_when_inactive(chosen);
-            if ui.add(button).on_hover_text(tip).clicked() {
+            let r = ui.add(button);
+            let r = if tip.is_empty() { r } else { r.on_hover_text(tip) };
+            if r.clicked() {
                 *value = option;
             }
         }

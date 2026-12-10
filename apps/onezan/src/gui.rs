@@ -1812,11 +1812,18 @@ fn metronome_controls(ui: &mut egui::Ui, m: &Metronome, tap: &mut TapTempo) {
         m.set_bpm(bpm);
     }
     let on = m.is_on();
-    let r = ui
-        .add(egui::Button::new("").selected(on).min_size(egui::vec2(34.0, 24.0)))
-        .on_hover_text(tr!("metronome-switch-hint"));
-    let colour = ui.style().interact_selectable(&r, on).fg_stroke.color;
-    metronome_icon(ui.painter(), r.rect, colour);
+    let icon_id = egui::Id::new("metronome icon");
+    let icon = egui::Atom::custom(
+        icon_id,
+        egui::Vec2::splat(ui.text_style_height(&egui::TextStyle::Button)),
+    );
+    let layout = crate::widgets::switch(ui, on, icon);
+    let r = layout.response.clone().on_hover_text(tr!("metronome-switch-hint"));
+    if let Some(rect) = layout.rect(icon_id) {
+        let colour = ui.style().interact_selectable(&r, on).fg_stroke.color;
+        // Drawn over the button's height, as before it had a box beside it.
+        metronome_icon(ui.painter(), rect.expand(ui.spacing().button_padding.y), colour);
+    }
     if r.clicked() {
         m.set_on(!on);
     }
