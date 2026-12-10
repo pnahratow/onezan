@@ -3,10 +3,12 @@
 //! middle of practice.
 //!
 //! "Played" is a note in the last [`AFTER_NOTE`], or the metronome or a practice run going.
-//! Left open and untouched, the screen sleeps as usual. The request goes through `keepawake`:
-//! on Linux the desktop's `org.freedesktop.ScreenSaver` inhibit (hypridle, KDE, ...) and logind's
-//! idle lock, on Windows the display-required power request. Taking and releasing it talks to
-//! D-Bus, which can block, so a thread of its own does that.
+//! Left open and untouched, the screen sleeps as usual. Two requests, each where it works: through
+//! `keepawake` (on Linux the desktop's `org.freedesktop.ScreenSaver` inhibit, which KDE, GNOME and
+//! hypridle answer, and logind's idle lock; on Windows the display-required power request), and
+//! on Linux a Wayland idle inhibitor ([`crate::wayland_idle`]), the only one Hyprland with the
+//! Omarchy shell or sway heeds. Taking and releasing them can block, so a thread of its own does
+//! that.
 
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
@@ -28,6 +30,45 @@ pub fn wanted(last_note: Option<Instant>, now: Instant, going: bool) -> (bool, O
     }
 }
 
+/// How often the Wayland inhibitor's connection is answered while held.
+const KEEP_UP: Duration = Duration::from_secs(5);
+
+/// The requests held, those the system took.
+struct Held {
+    /// Held for as long as it is kept: dropping it releases it.
+    _keepawake: Option<keepawake::KeepAwake>,
+    #[cfg(target_os = "linux")]
+    wayland: Option<crate::wayland_idle::Inhibit>,
+}
+
+impl Held {
+    /// Takes every request the system answers; an error (each one's) when none.
+    fn take() -> Result<Self, String> {
+        let keepawake = keepawake::Builder::default()
+            .display(true)
+            .idle(true)
+            .reason("Playing music")
+            .app_name("onezan")
+            .app_reverse_domain("io.github.pnahratow.onezan")
+            .create()
+            .map_err(|e| e.to_string());
+        #[cfg(target_os = "linux")]
+        {
+            match (keepawake, crate::wayland_idle::Inhibit::hold()) {
+                (Err(a), Err(b)) => Err(format!("D-Bus: {a}; Wayland: {b}")),
+                (keepawake, wayland) => Ok(Self {
+                    _keepawake: keepawake.ok(),
+                    wayland: wayland.ok(),
+                }),
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        Ok(Self {
+            _keepawake: Some(keepawake?),
+        })
+    }
+}
+
 /// The request to keep the screen on, held or not.
 pub struct Awake {
     /// To the thread that takes and releases it; `None` when it could not be started.
@@ -40,20 +81,32 @@ impl Awake {
     pub fn new() -> Self {
         let (tx, rx) = mpsc::channel::<bool>();
         let started = std::thread::Builder::new().name("onezan-awake".into()).spawn(move || {
-            let mut held: Option<keepawake::KeepAwake> = None;
-            for on in rx {
+            let mut held: Option<Held> = None;
+            let mut warned = false;
+            loop {
+                // While held, the Wayland connection is looked after now and then.
+                let on = match rx.recv_timeout(KEEP_UP) {
+                    Ok(on) => on,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        #[cfg(target_os = "linux")]
+                        if let Some(w) = held.as_mut().and_then(|h| h.wayland.as_mut()) {
+                            w.keep_up();
+                        }
+                        continue;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                };
                 if !on {
                     held = None;
                 } else if held.is_none() {
-                    held = keepawake::Builder::default()
-                        .display(true)
-                        .idle(true)
-                        .reason("Playing music")
-                        .app_name("onezan")
-                        .app_reverse_domain("io.github.pnahratow.onezan")
-                        .create()
-                        .inspect_err(|e| log::warn!("cannot keep the screen on: {e}"))
-                        .ok();
+                    match Held::take() {
+                        Ok(h) => held = Some(h),
+                        Err(e) if !warned => {
+                            log::warn!("cannot keep the screen on: {e}");
+                            warned = true;
+                        }
+                        Err(_) => {}
+                    }
                 }
             }
         });

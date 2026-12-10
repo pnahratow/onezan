@@ -35,6 +35,8 @@ mod settings;
 mod staff;
 mod tips;
 mod waterfall;
+#[cfg(target_os = "linux")]
+mod wayland_idle;
 mod widgets;
 
 use known_plugins::Activity;

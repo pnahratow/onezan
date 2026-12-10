@@ -31,8 +31,10 @@ keyboard:
 Seen on the dev VM (no hypridle there): a MIDI note makes onezan ask for the inhibit; the VM has
 no ScreenSaver service, so it logs "cannot keep the screen on" and goes on. Owed:
 
-- On Omarchy with hypridle: play past the idle timeout with only the MIDI keyboard; the screen
-  neither dims, locks nor sleeps. `hyprctl` or hypridle's log shows the inhibit while playing.
+- On Omarchy (the quickshell idle service, stay-awake off): play past the idle timeout with only
+  the MIDI keyboard; the screen neither dims, locks nor sleeps. `hyprctl layers` lists
+  `onezan-awake` while playing. (2026-12-10, on Hyprland: an inhibitor-heeding idle watch stays
+  quiet with the metronome on and reports idle once it is off; the full timeout is still owed.)
 - Stop playing and leave it: about 10 minutes after the last note (metronome off), the usual
   idle timeout starts again.
 - The metronome running alone keeps it on; stopping it lets go.

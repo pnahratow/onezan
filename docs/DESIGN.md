@@ -798,11 +798,22 @@ Playing a MIDI keyboard is no input the desktop sees, so its screensaver, lock o
 would come on mid-practice. `awake.rs` keeps the screen on while onezan is played: a note in
 the last 10 minutes, or the metronome or a run going; left open and untouched, the screen
 sleeps as usual (a frame is asked for when the 10 minutes run out, so the request is let go
-then). The request goes through the `keepawake` crate: on Linux the desktop's
-`org.freedesktop.ScreenSaver` inhibit (hypridle on Omarchy, KDE, ...) and logind's idle lock;
-on Windows the display-required power request. Taking and releasing it talks to D-Bus, so a
-thread of its own does that. Where nothing offers the inhibit, a warning is logged once per
-playing spell and nothing else changes (seen on the dev VM: "The name is not activatable").
+then). Two requests, each taken where the desktop answers it, a warning logged once when
+neither is:
+
+- The `keepawake` crate: on Linux the desktop's `org.freedesktop.ScreenSaver` inhibit (KDE,
+  GNOME, hypridle) and logind's idle lock; on Windows the display-required power request.
+- On Linux, a Wayland idle inhibitor (`wayland_idle.rs`). onezan's window is X11 (plugin editors
+  embed only there) and XWayland (24.1) passes no idle inhibit on, so onezan opens a Wayland
+  connection of its own: a 1x1 transparent overlay (layer shell, no input) with an inhibitor on
+  it. The current Omarchy shell (quickshell, no hypridle) heeds only this, as sway with swayidle
+  does; it has no ScreenSaver service, so D-Bus said "The name is not activatable" (the user,
+  2026-12-10). The inhibitor is made after the surface is shown: Hyprland 0.56 ignores one made
+  on a surface not yet mapped. Checked on Hyprland with a 2 s `ext-idle-notify` watch that heeds
+  inhibitors: idle without onezan, not idle with the metronome on, idle again once it is off.
+
+Taking and releasing them can block (D-Bus), so a thread of its own does that, and it answers
+the Wayland connection every 5 s while held.
 
 ## Languages and note names
 
