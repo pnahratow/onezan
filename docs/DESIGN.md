@@ -778,6 +778,11 @@ the keyboard shows no scale, and the scale and song controls are hidden.
   read in a table folded away); the way through the lessons with the steps
   reached (hover: when); a row a day from the history (`progress::reading_days`); and the rules
   in words with the numbers the code uses.
+- **Resetting a lesson** (developers only: `ONEZAN_DEV=1` in the environment, any build): the
+  progress window's way through the lessons has a "Reset…" menu at each lesson reached. It moves
+  everything read since the lesson began (later lessons and reviews too) from `readings` to
+  `readings_reset` in the history file, and the trainer replays the rest
+  (`Trainer::last_phrase_before`). Not translated, on purpose.
 - **On the beat** (being tried, 2026-12-03; `Beat`): a lesson's last step plays its notes with
   the click (research section 10.3: waiting for new material, the click once it is secure).
   When it begins the run stops on a card ("Now on the beat"), "Wait for me" goes off and the

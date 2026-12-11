@@ -107,6 +107,12 @@ pub struct Settings {
     pub timing_offset_ms: Option<f64>,
 }
 
+/// Whether onezan was started with `ONEZAN_DEV` set: shows controls meant for its developers
+/// (resetting a sight-reading lesson), in any build.
+pub fn developer() -> bool {
+    std::env::var_os("ONEZAN_DEV").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
 impl Settings {
     /// `self` with what belongs to the computer taken from `from`: the audio, the MIDI
     /// keyboard and timing, the timing calibration and the window. Every profile shares these

@@ -811,8 +811,9 @@ pub struct Trainer {
     unlocks: Vec<Unlock>,
     /// How far through [`unlocks`] the player is.
     level: usize,
-    /// When each step after the first was reached (ms since 1970), in order.
-    reached: Vec<i64>,
+    /// When each step after the first was reached (ms since 1970), and the phrase that did it,
+    /// in order.
+    reached: Vec<(i64, i64)>,
     phrases: i64,
     /// The last phrases' notes, so none comes twice.
     recent: VecDeque<Vec<i32>>,
@@ -1007,7 +1008,8 @@ impl Trainer {
             return None;
         }
         self.level = self.level.saturating_add(1);
-        self.reached.push(attempts.last().map_or(0, |a| a.t_ms));
+        self.reached
+            .push(attempts.last().map_or((0, 0), |a| (a.t_ms, a.phrase)));
         let next = self.unlock();
         let lesson = self.lesson();
         self.beat = next
@@ -1027,6 +1029,16 @@ impl Trainer {
                 lesson: next.lesson,
             }
         })
+    }
+
+    /// The last phrase read before `lesson` (an index into [`LESSONS`]) began: a history without
+    /// the phrases after it is back at the lesson's beginning. 0 for the first lesson (phrases
+    /// count from 1); `None` when the lesson was not reached.
+    #[must_use]
+    pub fn last_phrase_before(&self, lesson: usize) -> Option<i64> {
+        let step = self.unlocks.iter().position(|u| u.lesson == lesson)?;
+        step.checked_sub(1)
+            .map_or(Some(0), |before| self.reached.get(before).map(|r| r.1))
     }
 
     /// Where the player is and why, for the progress window, at `now_ms`.
@@ -1077,7 +1089,7 @@ impl Trainer {
                 StepRow {
                     lesson: lesson_index(lesson),
                     adds: adds(before, step),
-                    reached_ms: i.checked_sub(1).and_then(|j| self.reached.get(j)).copied(),
+                    reached_ms: i.checked_sub(1).and_then(|j| self.reached.get(j)).map(|r| r.0),
                 }
             })
             .collect();
@@ -1909,6 +1921,40 @@ mod tests {
                 "{} has its key note",
                 l.name
             );
+        }
+    }
+
+    #[test]
+    fn a_history_cut_where_a_lesson_began_is_back_at_its_beginning() {
+        // Every line read right and fast, on the beat too, until the third lesson.
+        let mut trainer = Trainer::new(&[], 0, 1);
+        let mut history: Vec<Attempt> = Vec::new();
+        while trainer.unlock().lesson < 2 {
+            let paced = trainer.beat().is_some();
+            let phrase = trainer.next_phrase(0.0, 1_000);
+            let line: Vec<Attempt> = phrase
+                .items
+                .iter()
+                .map(|&it| Attempt {
+                    paced,
+                    ..attempt(it, phrase.number, true, 500.0)
+                })
+                .collect();
+            trainer.record(&line);
+            history.extend(line);
+            assert!(phrase.number < 2_000, "stuck at step {}", trainer.level);
+        }
+        assert_eq!(trainer.last_phrase_before(0), Some(0));
+        assert_eq!(trainer.last_phrase_before(3), None, "not reached");
+        for lesson in [1, 2] {
+            let cut = trainer.last_phrase_before(lesson).unwrap();
+            let kept: Vec<Attempt> = history.iter().filter(|a| a.phrase <= cut).cloned().collect();
+            let back = Trainer::new(&kept, 0, 1);
+            let first = unlocks().iter().position(|u| u.lesson == lesson).unwrap();
+            assert_eq!(back.level, first);
+            // One line less and the lesson has not begun.
+            let less: Vec<Attempt> = kept.iter().filter(|a| a.phrase < cut).cloned().collect();
+            assert_eq!(Trainer::new(&less, 0, 1).level, first - 1);
         }
     }
 

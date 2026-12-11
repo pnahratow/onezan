@@ -29,8 +29,10 @@ fn percent(share: f64) -> String {
     dec(share * 100.0, 1)
 }
 
-/// The window's contents, at `now_ms`.
-pub fn show(ui: &mut Ui, report: &Report, days: &[Day], now_ms: i64) {
+/// The window's contents, at `now_ms`. With `dev` (see `settings::developer`) each lesson
+/// reached can be reset: returns the one (an index into the lessons) whose reset was clicked.
+pub fn show(ui: &mut Ui, report: &Report, days: &[Day], now_ms: i64, dev: bool) -> Option<usize> {
+    let mut reset = None;
     ui.vertical(|ui| {
         summary(ui, report);
         ui.add_space(8.0);
@@ -58,7 +60,7 @@ pub fn show(ui: &mut Ui, report: &Report, days: &[Day], now_ms: i64) {
         egui::CollapsingHeader::new(RichText::new(tr!("rv-way")).strong())
             .id_salt("way")
             .default_open(true)
-            .show(ui, |ui| path(ui, report, now_ms));
+            .show(ui, |ui| reset = path(ui, report, now_ms, dev));
         egui::CollapsingHeader::new(RichText::new(tr!("rv-by-day")).strong())
             .id_salt("by day")
             .default_open(true)
@@ -68,6 +70,7 @@ pub fn show(ui: &mut Ui, report: &Report, days: &[Day], now_ms: i64) {
             .default_open(false)
             .show(ui, rules);
     });
+    reset
 }
 
 fn summary(ui: &mut Ui, r: &Report) {
@@ -353,7 +356,8 @@ fn ago(ms: i64, now_ms: i64) -> String {
 }
 
 /// Every lesson with its steps: reached (and when), the current one, and those to come.
-fn path(ui: &mut Ui, r: &Report, now_ms: i64) {
+fn path(ui: &mut Ui, r: &Report, now_ms: i64, dev: bool) -> Option<usize> {
+    let mut reset = None;
     let mut i = 0;
     while let Some(first) = r.steps.get(i) {
         let lesson = first.lesson;
@@ -379,9 +383,28 @@ fn path(ui: &mut Ui, r: &Report, now_ms: i64) {
                     label.on_hover_text(tr!("rv-reached", when = ago(ms, now_ms)));
                 }
             }
+            if dev && reached && reset_menu(ui) {
+                reset = Some(lesson);
+            }
         });
         i = end;
     }
+    reset
+}
+
+/// For developers only, so in English and not translated: a menu, so that one click too many
+/// resets nothing. True when the reset was clicked.
+fn reset_menu(ui: &mut Ui) -> bool {
+    ui.menu_button("Reset…", |ui| {
+        ui.button("Back to the start of this lesson")
+            .on_hover_text(
+                "Everything read since it began, later lessons and reviews too, is taken out of \
+                 the history (kept in the table readings_reset).",
+            )
+            .clicked()
+    })
+    .inner
+    .unwrap_or(false)
 }
 
 /// A row a day, newest first.

@@ -35,6 +35,8 @@ enum Msg {
     Scale(Option<String>),
     Run(i64, RunRecord),
     Reading(Vec<onezan_music::reading::Attempt>),
+    /// Take the sight reading after this phrase out, and say whether that worked.
+    ResetReadings(i64, Sender<bool>),
     /// Write what is left and end.
     Stop,
 }
@@ -90,6 +92,17 @@ impl Recorder {
         if let Some(tx) = &self.tx {
             let _ = tx.send(Msg::Reading(attempts));
         }
+    }
+
+    /// Takes the sight reading after phrase `after` out of the history (kept in a table of its
+    /// own, `readings_reset`), once everything recorded so far is written. Waits for it; false,
+    /// logged, when it did not work.
+    pub fn reset_readings(&self, after: i64) -> bool {
+        let (done, answer) = mpsc::channel();
+        self.tx
+            .as_ref()
+            .is_some_and(|tx| tx.send(Msg::ResetReadings(after, done)).is_ok())
+            && answer.recv().unwrap_or(false)
     }
 
     /// The scale selected from now on (its name), or none.
@@ -230,6 +243,14 @@ fn write_loop(conn: &Connection, rx: &mpsc::Receiver<Msg>) {
                 }
                 (false, false)
             }
+            Ok(Msg::ResetReadings(after, done)) => {
+                let result = reset_readings(conn, after, now_ms());
+                if let Err(e) = &result {
+                    log::warn!("practice history: cannot reset sight reading: {e}");
+                }
+                let _ = done.send(result.is_ok());
+                (false, false)
+            }
             Err(RecvTimeoutError::Timeout) => (true, false),
             Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => (true, true),
         };
@@ -303,6 +324,32 @@ fn write_readings(conn: &Connection, attempts: &[onezan_music::reading::Attempt]
             stmt.execute(params![a.t_ms, a.item, a.phrase, a.paced, a.correct, a.ms, a.wrong_key])?;
         }
     }
+    tx.commit()
+}
+
+/// Moves the readings after phrase `after` to `readings_reset`, with when that was: out of the
+/// trainer's sight, but not lost.
+fn reset_readings(conn: &Connection, after: i64, t_ms: i64) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS readings_reset (
+            reset_ms INTEGER NOT NULL,  -- when they were taken out; the rest as in readings
+            t_ms INTEGER NOT NULL,
+            item TEXT NOT NULL,
+            phrase INTEGER NOT NULL,
+            paced INTEGER NOT NULL,
+            correct INTEGER NOT NULL,
+            ms REAL,
+            wrong_key INTEGER
+        );",
+    )?;
+    tx.execute(
+        "INSERT INTO readings_reset (reset_ms, t_ms, item, phrase, paced, correct, ms, wrong_key)
+         SELECT ?1, t_ms, item, phrase, paced, correct, ms, wrong_key FROM readings
+         WHERE phrase > ?2 ORDER BY phrase, rowid",
+        params![t_ms, after],
+    )?;
+    tx.execute("DELETE FROM readings WHERE phrase > ?1", [after])?;
     tx.commit()
 }
 
@@ -542,6 +589,37 @@ mod tests {
         assert_eq!(days.len(), 1);
         assert_eq!((days[0].waiting, days[0].right), (3, 2));
         assert!(days[0].date.starts_with("1970-01-0") || days[0].date.starts_with("1969-12-31"));
+    }
+
+    #[test]
+    fn sight_reading_reset_is_taken_out_but_kept_aside() {
+        let path = temp("reset");
+        let rec = Recorder::start(&path).unwrap();
+        let a = |phrase| onezan_music::reading::Attempt {
+            t_ms: 1_000,
+            item: "bass C3".to_owned(),
+            phrase,
+            paced: false,
+            correct: true,
+            ms: Some(700.0),
+            wrong_key: None,
+        };
+        for phrase in 1..=4 {
+            rec.record_reading(vec![a(phrase)]);
+        }
+        // Done when it returns, with what was recorded just before.
+        assert!(rec.reset_readings(2));
+        assert_eq!(readings(&path), vec![a(1), a(2)]);
+        // Reading goes on from there, and a second reset adds to the first.
+        rec.record_reading(vec![a(3)]);
+        assert!(rec.reset_readings(0));
+        assert_eq!(readings(&path), Vec::new());
+        drop(rec);
+        let conn = Connection::open(&path).unwrap();
+        let aside: i64 = conn
+            .query_row("SELECT count(*) FROM readings_reset", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(aside, 5);
     }
 
     #[test]

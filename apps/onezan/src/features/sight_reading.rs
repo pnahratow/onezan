@@ -252,8 +252,10 @@ impl Feature for SightReading {
     }
 
     fn windows(&mut self, cx: &mut Cx<'_>) {
-        if self.window {
-            self.progress_window(cx);
+        if self.window
+            && let Some(lesson) = self.progress_window(cx)
+        {
+            self.reset_lesson(lesson, cx);
         }
     }
 
@@ -332,8 +334,8 @@ impl SightReading {
     }
 
     /// The progress, in a window of its own: where the player is, why, and what comes next; the
-    /// days read.
-    fn progress_window(&mut self, cx: &Cx<'_>) {
+    /// days read. Returns the lesson to reset, when a developer clicked that.
+    fn progress_window(&mut self, cx: &Cx<'_>) -> Option<usize> {
         let ctx = cx.ctx;
         if self.read.is_none_or(|t| t.elapsed() >= REFRESH)
             && let Some(path) = cx.progress_path
@@ -346,6 +348,8 @@ impl SightReading {
         let report = self.session.as_ref().map(|s| s.trainer.report(now));
         let days = &self.days;
         let kept = cx.recorder.is_some();
+        let dev = kept && crate::settings::developer();
+        let mut reset = None;
         let fit = &mut self.fit;
         let builder = fit.sized(crate::widgets::window("onezan sight reading"), [700.0, 720.0]);
         let close = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("reading"), builder, |ui, _| {
@@ -355,7 +359,7 @@ impl SightReading {
                 }
                 fit.show(ui, |ui| {
                     if let Some(r) = &report {
-                        crate::reading_view::show(ui, r, days, now);
+                        reset = crate::reading_view::show(ui, r, days, now, dev);
                     }
                 });
             });
@@ -366,8 +370,24 @@ impl SightReading {
             self.read = None;
             self.fit.closed();
         }
+        reset
+    }
+
+    /// Back to the beginning of `lesson`: what was read since it began is taken out of the
+    /// history, and the trainer starts again from the rest.
+    fn reset_lesson(&mut self, lesson: usize, cx: &mut Cx<'_>) {
+        let after = self.session.as_ref().and_then(|s| s.trainer.last_phrase_before(lesson));
+        let (Some(after), Some(recorder)) = (after, cx.recorder) else {
+            return;
+        };
+        if recorder.reset_readings(after) {
+            self.card = None;
+            self.read = None;
+            self.enter(cx);
+        }
     }
 }
+
 /// A lesson finished, `t` seconds ago: a card saying so, with confetti falling over the music.
 fn celebrate(painter: &egui::Painter, area: egui::Rect, done: LessonDone, t: f64) {
     let pal = crate::palette::of_painter(painter);

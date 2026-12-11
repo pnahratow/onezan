@@ -31,6 +31,9 @@ cargo test --workspace                 # the tests
 cargo clippy --all-targets             # strict lints (see Cargo.toml)
 ```
 
+`ONEZAN_DEV=1` in the environment shows controls for developers, in any build: in sight reading's
+Progress window, "Reset…" at each lesson goes back to its beginning.
+
 The command line, for checks without the window:
 
 ```sh
