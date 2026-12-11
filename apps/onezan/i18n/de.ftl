@@ -67,7 +67,7 @@ interval-minor-seventh = kleine Septime
 interval-major-seventh = große Septime
 interval-octave = Oktave
 
-## Blattspiel: Lektionen, Ebenen, Sprünge
+## Noten lesen: Lektionen, Ebenen, Sprünge
 
 lesson-position = { $hand }, { $note }-Lage
 lesson-position-wide = { $hand }, { $note }-Lage, Quarten und Quinten
@@ -101,10 +101,10 @@ chord-line-empty = Spiel einen Akkord, um seinen Namen und Fingersatz zu sehen
 key-space = Leertaste
 history-off = Der Übungsverlauf ist aus (siehe Log): Es wird nichts gespeichert
 
-## Blattspiel lernen (src/features/sight_reading.rs)
+## Noten lesen lernen (src/features/sight_reading.rs)
 
-reading-name = Blattspiel lernen
-reading-hint = Noten vom Blatt lesen: onezan wählt, was als Nächstes kommt, und bringt neue Noten, sobald die bisherigen sicher sitzen
+reading-name = Noten lesen lernen
+reading-hint = Noten lesen: onezan wählt, was als Nächstes kommt, und bringt neue Noten, sobald die bisherigen sicher sitzen
 reading-progress = Fortschritt
 reading-progress-hint = Wo du stehst, was als Nächstes kommt und warum, und die gelesenen Tage
 reading-start = Spiel die Noten, während du sie liest
@@ -262,7 +262,7 @@ song-cannot-read = { $path } lässt sich nicht lesen: { $why }
 song-not-midi = { $name }: keine MIDI-Datei ({ $why })
 song-no-notes = { $name }: Die Datei enthält keine Noten
 
-## Das Fortschrittsfenster des Blattspiels (src/reading_view.rs)
+## Das Fortschrittsfenster beim Notenlesen (src/reading_view.rs)
 
 rv-grid-title = Jede Note, danach, wie sie erreicht wurde
 rv-grid-title-hint = Eine Note direkt nach einem Schritt kann einfach die Richtung fortsetzen; nach einem Sprung oder als erste Note einer Zeile muss sie bekannt sein. Umrandet: worauf dieser Schritt wartet.
@@ -349,7 +349,7 @@ bar-instrument-hint = Klicken, um ein anderes zu wählen.
 
     { $about }
 bar-midi-waiting = Keyboard anschließen
-bar-mode-hint = Wofür onezan gerade da ist: ein Stück, Tonleitern oder Blattspiel lernen, frei spielen oder den Klang bearbeiten
+bar-mode-hint = Wofür onezan gerade da ist: ein Stück, Tonleitern oder Noten lesen lernen, frei spielen oder den Klang bearbeiten
 bar-options = Optionen
 bar-options-hint = Audioausgabe, MIDI-Timing, Sprache, der Klang des Klicks und Profile, in einem eigenen Fenster
 edit-instrument = Instrument bearbeiten
@@ -363,7 +363,7 @@ options-audio = Audioausgabe
 options-in-use = In Benutzung: { $what }
 options-timing = MIDI-Timing
 options-calibration = Timing-Kalibrierung
-options-reading = Blattspiel
+options-reading = Noten lesen
 options-falling-names = Fallende Notennamen
 options-falling-names-hint = Von jeder Note, die du hinter dir hast, fällt ihr Name aus dem Notensystem
 options-language = Sprache
@@ -468,7 +468,7 @@ calibration-early = Deine Noten kommen { $ms } ms vor dem gehörten Klick an: wi
 tip-keyboard = Noch kein Keyboard: Schließ eins an oder klick unten auf die Tasten, um es auszuprobieren
 tip-scale = Spiel { $scale }: rechte Hand blau, linke Hand orange. Eine andere Tonleiter: „Tonleiter“, unter „Tonleitern lernen“
 tip-metronome = Die Leertaste startet das Metronom, T tippt das Tempo
-tip-learn-song = Der lila Knopf: ein Stück, Tonleitern oder Blattspiel lernen
+tip-learn-song = Der lila Knopf: ein Stück, Tonleitern oder Noten lesen lernen
 favorite-add = Zu den Favoriten
 favorite-remove = Aus den Favoriten entfernen
 profiles-player = Spieler { $n }
