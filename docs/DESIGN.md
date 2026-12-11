@@ -767,7 +767,9 @@ the keyboard shows no scale, and the scale and song controls are hidden.
 - **Names falling**: each note the player gets past drops its name (no octave, named as chosen in
   Options) from its head, in the colour the head takes: green, amber after a wrong key, red when
   missed (`note_names.rs`). Only once the note is judged, so it confirms the reading and gives
-  nothing away; it drifts right, the way the music is read. Scales and songs on the staff
+  nothing away; it drifts right, the way the music is read. On by default;
+  Options, Sight reading, switches it off (`Settings::falling_names`, each profile its own: the user
+  finds the names fine but does not use them, 2026-12-11). Scales and songs on the staff
   do not have it (`Stage::names`).
 - **Waiting** ("Wait for me"): the run starts by itself and waits at each note. The first note
   of a run is not timed (that time is getting ready, not reading).

@@ -87,6 +87,8 @@ pub struct Cx<'a> {
     /// How late the player's keys arrive after the click heard, in seconds (negative: early):
     /// the timing calibration, for judging timing against the metronome.
     pub key_delay_secs: f64,
+    /// Sight reading: each note got past lets its name fall (Options).
+    pub falling_names: bool,
     /// The feature is in sight (not behind the instrument's editor).
     pub shown: bool,
 }

@@ -277,6 +277,7 @@ enum MidiState {
     Failed(String),
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "independent switches")]
 struct App {
     // Dropped in this order: the editor (removed from its window), then the plugin.
     /// The editor, until it is embedded at the first frame.
@@ -352,6 +353,8 @@ struct App {
     /// The UI's language and how notes are named, as chosen (`None`: automatic).
     language: Option<Lang>,
     note_names: Option<Naming>,
+    /// Sight reading: each note got past lets its name fall.
+    falling_names: bool,
     /// The tips done (see `tips`), kept in the settings.
     tips_done: Vec<String>,
     /// The keyboard's keys held at the last frame, to count the notes played.
@@ -456,6 +459,7 @@ impl App {
             apply_metronome(m, &settings.metronome, opts.metronome.is_none());
         }
         let piano_volume = piano_volume(&settings);
+        let falling_names = settings.falling_names.unwrap_or(true);
         apply_piano_volume(session.as_ref(), piano_volume);
         Self {
             editor,
@@ -500,6 +504,7 @@ impl App {
             saved: settings,
             changed_at: None,
             piano_volume,
+            falling_names,
             theme,
             language,
             note_names,
@@ -561,6 +566,7 @@ impl App {
             theme: theme_name(self.theme).map(str::to_owned),
             language: self.language.map(|l| l.id().to_owned()),
             note_names: self.note_names.map(|n| n.id().to_owned()),
+            falling_names: (!self.falling_names).then_some(false),
             piano_volume: Some(self.piano_volume).filter(|v| (v - 1.0).abs() > f32::EPSILON),
             tips_done: self.tips_done.clone(),
             timing_offset_ms: (self.timing_offset_ms != 0.0).then_some(self.timing_offset_ms),
@@ -733,6 +739,7 @@ impl App {
         let (session, audio_note, lists) = (self.session.as_ref(), self.audio_note.as_deref(), &mut self.menus);
         let theme = &mut self.theme;
         let (language, note_names) = (&mut self.language, &mut self.note_names);
+        let falling_names = &mut self.falling_names;
         let mut pick = None;
         let calibration_state = CalibrationState {
             measured: self.calibrating.as_ref().map(|(c, ..)| c.offsets_ms.len()),
@@ -781,6 +788,8 @@ impl App {
                         ui.heading(tr!("options-calibration"));
                         *calibration_action = calibration_section(ui, &calibration_state, s.output_delay());
                     }
+                    ui.add_space(12.0);
+                    reading_options(ui, falling_names);
                     ui.add_space(12.0);
                     ui.heading(tr!("options-language"));
                     language_options(ui, language, note_names);
@@ -1247,6 +1256,7 @@ impl App {
             time: ctx.input(|i| i.time),
             bpm,
             key_delay_secs: self.timing_offset_ms / 1000.0,
+            falling_names: self.falling_names,
             shown: !self.editing,
         };
         f(self.features.active.as_mut(), &mut cx)
@@ -1345,6 +1355,7 @@ impl App {
         // Their own instrument with their own sound (the same plugin may sound different).
         self.favorite_instruments.clone_from(&settings.favorite_instruments);
         self.piano_volume = piano_volume(&settings);
+        self.falling_names = settings.falling_names.unwrap_or(true);
         self.saved = settings.clone();
         id.clone_into(&mut self.opts.profile);
         self.restart_instrument(ctx, None);
@@ -2261,6 +2272,13 @@ fn apply_language(language: Option<Lang>, naming: Option<Naming>) {
     let lang = language.unwrap_or_else(i18n::system);
     i18n::set(lang);
     names::set(naming.unwrap_or_else(|| Naming::of(lang)));
+}
+
+/// Sight reading's part of the options.
+fn reading_options(ui: &mut egui::Ui, falling_names: &mut bool) {
+    ui.heading(tr!("options-reading"));
+    crate::widgets::toggle(ui, falling_names, tr!("options-falling-names"))
+        .on_hover_text(tr!("options-falling-names-hint"));
 }
 
 /// The language and note-naming menus. A change applies at once.

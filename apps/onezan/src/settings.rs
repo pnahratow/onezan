@@ -83,6 +83,9 @@ pub struct Settings {
     /// How notes are named ("abc", "ahc", "doremi"); missing: the language's way.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note_names: Option<String>,
+    /// Sight reading: each note got past lets its name fall; missing: on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub falling_names: Option<bool>,
     /// The built-in piano's volume (1.0: its own level); missing: 1.0.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub piano_volume: Option<f32>,
