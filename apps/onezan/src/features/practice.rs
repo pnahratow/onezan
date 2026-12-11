@@ -8,6 +8,8 @@ use egui::{Color32, RichText};
 
 use super::{Cx, Press, View, note_off, note_on};
 use crate::i18n::tr;
+use crate::note_names::NoteNames;
+use crate::staff::Shown;
 use crate::waterfall;
 use onezan_music::song::{self, Run, Song};
 
@@ -34,6 +36,9 @@ pub struct Practice {
     last_beat: Option<f64>,
     /// The window's clock at the last frame, seconds.
     last_time: Option<f64>,
+    /// The names falling from the notes just played, where the feature wants them
+    /// ([`Stage::names`]).
+    names: NoteNames,
 }
 
 impl Practice {
@@ -60,6 +65,7 @@ impl Practice {
     pub fn start(&mut self, run: Run, cx: &Cx<'_>) {
         let wait = run.wait;
         self.run = Some(run);
+        self.names.new_page();
         if !wait && let Some(m) = &cx.metronome {
             self.started_metronome = !m.is_on();
             // Before it starts, or its first click would sound.
@@ -93,11 +99,13 @@ impl Practice {
             run.delay_secs = cx.key_delay_secs;
             let m = cx.metronome.as_ref();
             stopped = !run.wait && m.is_some_and(|m| !m.is_on());
+            self.names.before(run);
             run.look(cx.time);
             run.advance(m.and_then(|m| m.beat_now()), dt * cx.bpm / 60.0, cx.bpm);
             for p in presses {
                 run.press(p.key, p.velocity, p.ago, cx.bpm, cx.time);
             }
+            self.names.after(run, cx.time);
             stopped |= also(run);
             cx.ctx.request_repaint();
         }
@@ -197,6 +205,8 @@ pub struct Stage<'a> {
     pub idle: bool,
     /// What to say while a run goes (`None`: nothing).
     pub live: Option<String>,
+    /// On the staff, each note got past lets its name fall (see `note_names`).
+    pub names: bool,
 }
 
 /// Draws `practice`'s run (or `stage.song` before one) in `area` with what to do over it.
@@ -215,7 +225,12 @@ pub fn draw(
     let beat = run.map_or(-song::COUNT_IN, Run::beat);
     let staff = stage.view == View::Staff;
     let (strip, lines) = if staff {
-        page(painter, area, song, run, stage.sig, beat, stage.bottom)
+        let (strip, shown) = page(painter, area, song, run, stage.sig, beat, stage.bottom);
+        if stage.names {
+            practice.names.drawn(shown.heads);
+            practice.names.draw(painter, cx.time);
+        }
+        (strip, shown.lines)
     } else {
         waterfall::draw(painter, area, spans, song, run, beat, cx.bpm, cx.time, false);
         (egui::Rect::NOTHING, Vec::new())
@@ -297,8 +312,7 @@ pub fn nothing(painter: &egui::Painter, area: egui::Rect, text: &str) {
 }
 
 /// `song` on the staff as a page in key `sig`, with the strip above it for messages and
-/// `bottom` points kept below it. Returns that bottom strip, and the lines shown (the beat each
-/// starts on, and where its staff is: see `staff::draw`).
+/// `bottom` points kept below it. Returns that bottom strip, and what is where on the page.
 pub fn page(
     painter: &egui::Painter,
     area: egui::Rect,
@@ -307,7 +321,7 @@ pub fn page(
     sig: i8,
     beat: f64,
     bottom: f32,
-) -> (egui::Rect, Vec<(f64, egui::Rect)>) {
+) -> (egui::Rect, Shown) {
     let pal = crate::palette::of_painter(painter);
     let colours = crate::staff::Colours {
         paper: pal.paper,
@@ -323,9 +337,9 @@ pub fn page(
         egui::pos2(area.left(), area.top() + STAFF_STRIP),
         egui::pos2(area.right(), area.bottom() - bottom),
     );
-    let lines = crate::staff::draw(painter, page, song, run, sig, beat, &colours);
+    let shown = crate::staff::draw(painter, page, song, run, sig, beat, &colours);
     let strip = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - bottom), area.max);
-    (strip, lines)
+    (strip, shown)
 }
 /// A grade's colour in the palette `pal`.
 const fn grade_colour(pal: &crate::palette::Palette, g: song::Grade) -> Color32 {

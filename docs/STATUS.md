@@ -1,6 +1,14 @@
 # onezan: status
 
-Last updated: 2026-12-09. Read this first when resuming.
+Last updated: 2026-12-11. Read this first when resuming.
+
+## Handoff (2026-12-11): falling note names, resetting a lesson
+
+The user is in the middle of lesson 2 (left hand) and asked for two things, both done: a way to
+put a lesson back to its beginning, for developers only (`ONEZAN_DEV=1`, "Reset…" in the Progress
+window), and the name of each note got past falling off the staff (`note_names.rs`; the user
+wanted it bold, slow, drifting the way one reads). DESIGN.md has both. Next: how the names feel
+at the piano (QA.md).
 
 ## Handoff (2026-12-09): practise one hand
 

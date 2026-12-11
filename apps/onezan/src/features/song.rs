@@ -241,6 +241,7 @@ impl Feature for SongFeature {
             start: tr!("key-space"),
             idle: false,
             live: None,
+            names: false,
         };
         practice::draw(painter, area, spans, &self.practice, &stage, cx);
     }

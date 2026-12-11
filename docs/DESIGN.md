@@ -114,6 +114,7 @@ apps/onezan/            no command (or `gui`): the window; CLI: list [--all] | m
   calibration.rs        timing calibration: a key on each of 16 clicks at 80 BPM; the median
                         offset (a robust spread decides if it is trusted), saved and taken off
                         every note when judging
+  note_names.rs         the names falling from notes just read on the staff
   waterfall.rs          falling notes: draws a Song and its Run (onezan-music) over the keys
   staff.rs              music notation with Bravura (assets/fonts/, SIL OFL 1.1, embedded
                         unchanged: a subset may not keep the name): the clef and key signature
@@ -763,6 +764,11 @@ the keyboard shows no scale, and the scale and song controls are hidden.
   history (`readings` table) and summed up above the music ("7 of 8 right first time, 0.8 s a
   note"). Everything is replayed from the history at start (`Trainer::new`), so a better rule
   later applies to the past too.
+- **Names falling**: each note the player gets past drops its name (no octave, named as chosen in
+  Options) from its head, in the colour the head takes: green, amber after a wrong key, red when
+  missed (`note_names.rs`). Only once the note is judged, so it confirms the reading and gives
+  nothing away; it drifts right, the way the music is read. Scales and songs on the staff
+  do not have it (`Stage::names`).
 - **Waiting** ("Wait for me"): the run starts by itself and waits at each note. The first note
   of a run is not timed (that time is getting ready, not reading).
 - **Playing along** (the metronome): Space starts it with a count-in. A phrase that goes by with

@@ -23,6 +23,7 @@ mod keyboard;
 mod known_plugins;
 mod last_error;
 mod names;
+mod note_names;
 mod palette;
 mod piano;
 mod plugins;

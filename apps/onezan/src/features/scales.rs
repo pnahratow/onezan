@@ -205,6 +205,7 @@ impl Feature for Scales {
             start: tr!("scales-start", chord = names::tonic_chord(s)),
             idle: false,
             live: None,
+            names: false,
         };
         practice::draw(painter, area, spans, &self.practice, &stage, cx);
     }

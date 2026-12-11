@@ -9,6 +9,15 @@ still has to be done for 0.3.0, even for checks done here.
 
 ## Owed
 
+### Falling note names, and resetting a lesson (branch `polish-0.3`, 2026-12-11)
+
+Seen on Linux, played by mouse on a made-up history: names green, amber after a wrong key, the
+last note of a line too; "Reset…" taking lesson 2 back to its first step. Owed:
+
+- With a real keyboard, at reading speed: the names help and do not distract, or cover the notes
+  still to read; also playing along with the click (missed notes drop theirs in red).
+- In the light theme; with German names and Do Re Mi ("Sol").
+
 ### Practise one hand, and hands followed in one-track files (branch `polish-0.3`, 2026-12-09)
 
 Unit-tested only (splitter cases, waiting and play-along with one hand). Owed, with a real

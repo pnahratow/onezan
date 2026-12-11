@@ -222,6 +222,7 @@ impl Feature for SightReading {
             idle: session.idle,
             // A banner, while it shows, takes the place of the line above the music.
             live: (self.banner.is_none() || self.practice.run.is_none()).then_some(live),
+            names: true,
         };
         let (strip, lines) = practice::draw(painter, area, spans, &self.practice, &stage, cx);
         if self.card.is_none() {

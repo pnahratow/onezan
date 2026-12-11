@@ -12,7 +12,7 @@
 //! In Bravura one em is four staff spaces, and every glyph sits on its baseline: a clef's on
 //! its line (the G clef's on G4), a notehead's or an accidental's on its line or space.
 
-use egui::{Align2, Color32, FontFamily, FontId, Painter, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use onezan_music::notation::{BEATS_PER_BAR, Clef, Head, closest_beats, heads, key_at, ledger_lines, staves};
 use onezan_music::song::{Note, Run, Song, Status};
 
@@ -165,6 +165,26 @@ fn signature_glyphs(
     x
 }
 
+/// What [`draw`] put on the page, and where.
+#[derive(Default)]
+pub struct Shown {
+    /// The lines: the beat each starts on, and where its staff lines are (top line to bottom
+    /// line, the clef to the end).
+    pub lines: Vec<(f64, Rect)>,
+    /// The notes: each one's index in the song, and the middle of its head.
+    pub heads: Vec<(usize, Pos2)>,
+}
+
+impl Shown {
+    fn add(&mut self, page: &Page, sys: &System, changes: &[f64]) {
+        self.lines.push((sys.from, page.bounds(sys)));
+        self.heads.extend(
+            page.notes_in(sys.from, sys.to)
+                .map(|(i, n, h)| (i, page.head(sys, changes, n, h))),
+        );
+    }
+}
+
 /// The colours the staff is drawn with.
 pub struct Colours {
     pub paper: Color32,
@@ -315,6 +335,15 @@ impl Page<'_> {
         beats.mul_add(sys.per_beat, sys.notes) + self.room(changes, b)
     }
 
+    /// The middle of a note's head in `sys`.
+    fn head(&self, sys: &System, changes: &[f64], note: &Note, head: &Head) -> Pos2 {
+        let aside = if head.shifted { HEAD_WIDTH * self.space } else { 0.0 };
+        pos2(
+            self.x(sys, changes, note.beat) + aside,
+            self.y(sys.top, head.staff, head.step),
+        )
+    }
+
     /// The clef each staff starts `from` in: its first note's there, or its last note's before.
     fn clef_at(&self, staff: Clef, from: f64) -> Clef {
         let on = || {
@@ -394,8 +423,7 @@ impl Page<'_> {
 /// song's key changes): lines of whole bars, each starting with its clefs and key signature,
 /// two at a time when they fit. The song's `beat` picks the line being read, with a cursor at
 /// the beat; the page turns a line at a time ([`shown_systems`]). `run` gives each note's
-/// status (played, missed). Returns the lines shown: the beat each starts on, and where its
-/// staff lines are (top line to bottom line, the clef to the end).
+/// status (played, missed). Returns what is where.
 pub fn draw(
     painter: &Painter,
     area: Rect,
@@ -404,7 +432,7 @@ pub fn draw(
     sig: i8,
     beat: f64,
     colours: &Colours,
-) -> Vec<(f64, Rect)> {
+) -> Shown {
     painter.rect_filled(area, 0.0, colours.paper);
     let staves = staves(song);
     let count = f32::from(u8::try_from(staves.len()).unwrap_or(2));
@@ -484,12 +512,12 @@ pub fn draw(
     // when one fills the width, nothing moves (a short last line stays at the left).
     let widest = laid.iter().map(|(_, s, ..)| s.right).fold(left, f32::max);
     let shift = ((area.right() - space - widest) / 2.0).max(0.0);
-    let mut shown = Vec::new();
+    let mut shown = Shown::default();
     for (k, mut sys, changes, sys_sig, warnings) in laid {
         sys.left += shift;
         sys.notes += shift;
         sys.right += shift;
-        shown.push((sys.from, page.bounds(&sys)));
+        shown.add(&page, &sys, &changes);
         draw_system(
             painter,
             &page,
@@ -648,7 +676,7 @@ fn draw_note(
 ) {
     let s = page.space;
     let half = HEAD_WIDTH * s / 2.0;
-    let x = page.x(sys, changes, note.beat) + if head.shifted { HEAD_WIDTH * s } else { 0.0 };
+    let Pos2 { x, y: baseline } = page.head(sys, changes, note, head);
     let reach = LEDGER_EXTENSION.mul_add(s, half);
     for step in ledger_lines(head.step) {
         p.hline(
@@ -657,7 +685,6 @@ fn draw_note(
             Stroke::new(1.3, ink),
         );
     }
-    let baseline = page.y(sys.top, head.staff, head.step);
     glyph(p, s, NOTEHEAD, x - half, baseline, colour);
     let mut before = x - half;
     if let Some(a) = head.accidental {
