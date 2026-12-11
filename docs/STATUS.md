@@ -2,6 +2,22 @@
 
 Last updated: 2026-12-11. Read this first when resuming.
 
+## Handoff (2026-12-11, later): lesson 2 played, the pacing is right
+
+The user played lesson 2 from its reset to the end (34 minutes: 141 lines waiting, 6 on the
+beat at 40 to 44) and says it felt good: hard to learn, the beat step came soon after "now I
+got it", and its tempo was doable but still challenging; it should not have been faster. So
+**leave the rules as they are** (secure at 14 of 16, the beat step's start and its two steps
+up), though the replay alone suggested otherwise: the skips step took 115 lines, the last 45 or
+so for G3 after a 3rd only, and the beat step was 47 of 48 on time.
+
+To watch in lesson 3, not changed: a line's first note is the weak spot (left hand: 23 of 101
+wrong, about 5% elsewhere; D3 7 of 13, F3 5 of 10, mostly a neighbour played). No step is passed
+on that layer, and D and F seldom start a line.
+
+Known: resetting lesson 2 in a history from before the beat step existed keeps its first lines
+(the replay ends lesson 1 only there).
+
 ## Handoff (2026-12-11): falling note names, resetting a lesson
 
 The user is in the middle of lesson 2 (left hand) and asked for two things, both done: a way to
